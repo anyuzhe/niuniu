@@ -74,9 +74,11 @@ server {{
 {{HEADERS}}
         try_files $uri $uri/ =404;
     }}
-    # F5 实盘状态：Windows 上的 auto_trade.py（本项目配套的交易程序）POST 推送，前端读
+    # F5 实盘状态：阿里云 /opt/f5 的 f5-status（trade_service.py :8801）读本机状态文件。
+    # 旧架构（Windows 守护进程 POST 推送到 :8800 缓存）已停用——不要再指回 8800，
+    # 否则页面永远显示最后一次推送的陈旧状态。
     location /api/trade/ {{
-        proxy_pass http://127.0.0.1:8800;
+        proxy_pass http://127.0.0.1:8801;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
