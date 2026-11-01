@@ -1240,7 +1240,7 @@
   function viewLiveTrade(d) {
     if (!liveTrade.loaded) { fetchLiveTrade().then(function () { if (state.detail === d.id) render(); }); return '<section class="card"><p class="muted small">实盘状态加载中…</p></section>'; }
     if (liveTrade.error) return '<section class="card"><h2>实盘运行</h2><div class="banner warn">接口不可用：' + esc(liveTrade.error) + '</div>' +
-      '<p class="small muted">自动交易程序在 Windows 电脑上运行，服务器转发 /api/trade/status。电脑关机或程序未启动时这里看不到。</p></section>';
+      '<p class="small muted">自动交易程序跑在阿里云服务器上，服务器本机状态服务提供 /api/trade/status。服务停止时这里看不到。</p></section>';
     var t = liveTrade.data || {};
     var run = t.running, mode = t.mode || 'stopped';
     var modeTxt = { stopped: '已停止', observe: '观察模式（不下单）', live: '实盘模式', handoff: '等待人工确认' };
@@ -1284,6 +1284,51 @@
     }
     if (t.pending) html += '<h3 class="sub">待核对委托</h3><p class="small">' + esc(t.pending.code) + ' ' + esc(t.pending.side) + ' ' + esc(t.pending.quantity) + ' @ ' + esc(t.pending.price) +
       (t.pending.order_id ? '（编号 ' + esc(t.pending.order_id) + '）' : '（无编号）') + '</p>';
+    // ---- 实盘详情（资金 / 当日委托 / 成交 / F5-1 量比 / 诊断）----
+    var det = t.detail || {};
+    if (det.funds && det.funds.available_cash != null) {
+      html += '<h3 class="sub">资金</h3><div class="tiles">' +
+        '<div class="tile"><span>可用资金</span><b class="num">' + num(det.funds.available_cash, 2) + '</b></div>' +
+        (det.funds.account_id ? '<div class="tile"><span>账户</span><b>' + esc(det.funds.account_id) + '</b></div>' : '') +
+        (det.funds.snapshot_age != null ? '<div class="tile"><span>快照</span><b class="num">' + esc(Math.round(det.funds.snapshot_age)) + ' 秒前</b></div>' : '') +
+        '</div>';
+    }
+    if ((det.orders || []).length) {
+      html += '<h3 class="sub">当日委托</h3><div class="scroll"><table class="tbl"><thead><tr><th>编号</th><th>股票</th><th>方向</th><th class="n">数量</th><th class="n">价格</th><th>状态</th></tr></thead><tbody>' +
+        det.orders.map(function (o) {
+          return '<tr' + rowCode(o.code) + '><td class="num">' + esc(o.id || o.htbh || '—') + '</td><td>' + esc(o.name || short(o.code || '')) + '</td><td>' +
+            esc(o.side || o.direction || '') + '</td><td class="num">' + esc(o.quantity == null ? '—' : o.quantity) + '</td><td class="num">' +
+            esc(o.price == null ? '—' : o.price) + '</td><td>' + esc(o.status || '') + '</td></tr>';
+        }).join('') + '</tbody></table></div>';
+    }
+    if ((det.fills || []).length) {
+      html += '<h3 class="sub">今日成交</h3><div class="scroll"><table class="tbl"><thead><tr><th>股票</th><th>方向</th><th class="n">数量</th><th class="n">价格</th><th class="n">金额</th></tr></thead><tbody>' +
+        det.fills.map(function (f) {
+          return '<tr' + rowCode(f.code) + '><td>' + esc(f.name || short(f.code || '')) + '</td><td>' + esc(f.side || f.direction || '') + '</td><td class="num">' +
+            esc(f.quantity == null ? '—' : f.quantity) + '</td><td class="num">' + esc(f.price == null ? '—' : f.price) + '</td><td class="num">' +
+            esc(f.amount == null ? '—' : f.amount) + '</td></tr>';
+        }).join('') + '</tbody></table></div>';
+    }
+    if (det.strategy === 'f5-1' || det.strategy === 'f5_1') {
+      var ev = det.f5_1_eval, dn = det.f5_1_denom;
+      if (ev && ev.available) {
+        html += '<h3 class="sub">F5-1 量比监控<small>持仓日 9:30–14:49 每分钟评估一次</small></h3><div class="tiles">' +
+          '<div class="tile"><span>分钟槽</span><b class="num">' + esc(ev.slot == null ? '—' : ev.slot) + '</b></div>' +
+          '<div class="tile"><span>累计量</span><b class="num">' + esc(ev.cum == null ? '—' : (ev.cum / 1e4).toFixed(0) + ' 万股') + '</b></div>' +
+          '<div class="tile"><span>分母均值</span><b class="num">' + esc(ev.avg == null ? '—' : (ev.avg / 1e4).toFixed(0) + ' 万股') + '</b></div>' +
+          '<div class="tile"><span>量比</span><b class="num">' + num(ev.ratio, 2) + '</b></div></div>' +
+          '<p class="small muted">现价 ' + esc(ev.last) + '，涨停 ' + esc(ev.limit_up) + '；触发条件 = 开板且量比 &gt; ' + esc(ev.threshold) +
+          '。' + (ev.hit ? '本分钟已触发卖出。' : '未触发。') + '</p>';
+      } else if (ev) {
+        html += '<h3 class="sub">F5-1 量比监控</h3><p class="small muted">本分钟规则未参与' +
+          (ev.note === 'no_slot' ? '（还没到可评估的分钟）' : ev.note === 'zero_volume' ? '（成交量还是 0）' : '（今日曲线或分母缺失，落回 14:50 规则）') + '。</p>';
+      }
+      if (dn) {
+        html += '<p class="small muted">分母覆盖：今天有效 ' + esc(dn.ok_today == null ? 0 : dn.ok_today) + ' 只' +
+          (dn.future ? '（数据节点已推下一交易日 ' + esc(dn.future) + ' 只）' : '') +
+          (dn.stale ? '，过期 ' + esc(dn.stale) + ' 只' : '') + '。逐笔子集只覆盖研究池，覆盖不到的票自动落回 14:50 规则。</p>';
+      }
+    }
     if (t.today_pnl != null) html += '<h3 class="sub">今日盈亏</h3><p>' + pctc(t.today_pnl, 2) + '</p>';
     if (t.today_signals && t.today_signals.length) {
       html += '<h3 class="sub">今日信号</h3><div class="scroll"><table class="tbl"><thead><tr><th>时间</th><th>事件</th></tr></thead><tbody>' +
@@ -1292,10 +1337,15 @@
     }
     if (t.message) html += '<p class="small muted">' + esc(t.message) + '</p>';
     var hb = t.heartbeat_age_seconds;
-    if (isNum(hb) && hb > 300 && run) html += '<div class="banner warn">本机程序已经 ' + Math.round(hb / 60) + ' 分钟没有更新心跳，可能已停止或被系统挂起。</div>';
-    html += '<p class="small muted">交易程序跑在你 Windows 电脑上，服务器用 SSH 隧道直接调用本机服务（心跳 ' +
+    if (isNum(hb) && hb > 300 && run) html += '<div class="banner warn">程序已经 ' + Math.round(hb / 60) + ' 分钟没有更新心跳，可能已停止。服务器上可用 systemctl status f5-daemon 查看。</div>';
+    if ((det.log_tail || []).length) {
+      html += '<h3 class="sub">诊断</h3><details><summary class="small muted">日志尾部（最近 ' + det.log_tail.length + ' 行）</summary>' +
+        '<pre class="small muted" style="white-space:pre-wrap;word-break:break-all">' + esc(det.log_tail.join('\n')) + '</pre></details>';
+      if (det.data_node && det.data_node.at) html += '<p class="small muted">数据节点（家里）最后推送：' + esc(det.data_node.at) + '。</p>';
+    }
+    html += '<p class="small muted">交易程序跑在阿里云服务器上（systemd 常驻，崩了自动重启），状态接口由服务器本机服务提供（心跳 ' +
       (isNum(hb) ? (hb < 120 ? hb + ' 秒前' : Math.round(hb / 60) + ' 分钟前') : '未知') + '）' +
-      '。电脑关机或程序未启动时这里看到的是最后一次状态。' +
+      '。程序停止时这里显示最后一次状态。' +
       '<button class="btn" id="live-refresh">刷新实盘状态</button></p></section>';
     return html;
   }
@@ -1305,8 +1355,14 @@
     var lo = num(c3.z_lo, 1), hi = '+' + num(c3.z_hi, 1);
     var html = '<section class="card"><h2>' + esc(d.name) + '</h2>' + allocBar(s, d, true) +
       '<div class="banner warn">' + esc(d.note || '候选，还没检验。') + '</div></section>';
-    // 实盘运行状态（F5 详情顶部；交易程序按 F5 做，F6 / F5-1 页不显示，免得以为它在做 F6 / F5-1）
-    if (isSpeed(d) && !isPeer(d) && !isVol(d)) html += viewLiveTrade(d);
+    // 实盘运行状态（跟守护进程实际跑的策略走：config.strategy=f5-1 时显示在 F5-1 页，f5 时显示在 F5 页）
+    if (!liveTrade.loaded) fetchLiveTrade().then(function () { if (state.detail) render(); });
+    var dstrat = (liveTrade.data || {}).detail && liveTrade.data.detail.strategy;
+    // detail 缺失（旧状态文件 / 退回 8800 缓存）时按"策略未知"处理：
+    // F5-1 页也照旧显示这张卡，宁可多显示也不要让实盘状态整块消失
+    var showLive = isVol(d) ? (dstrat === 'f5-1' || dstrat === 'f5_1' || !dstrat)
+      : (isSpeed(d) && !isPeer(d) ? (dstrat !== 'f5-1' && dstrat !== 'f5_1') : false);
+    if (showLive) html += viewLiveTrade(d);
     // 1. 信号怎么来：一步一步写全，不用再去翻 E6 页
     var steps = [
       '<b>候选</b>：昨天收盘涨停的主板非 ST 股（上市满 60 个交易日）。',
