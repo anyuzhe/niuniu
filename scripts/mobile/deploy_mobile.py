@@ -77,15 +77,20 @@ server {{
     # F5 实盘状态：阿里云 /opt/f5 的 f5-status（trade_service.py :8801）读本机状态文件。
     # 旧架构（Windows 守护进程 POST 推送到 :8800 缓存）已停用——不要再指回 8800，
     # 否则页面永远显示最后一次推送的陈旧状态。
-    location /api/trade/ {{
+    location ~* [.]bak(?:-|$) {{ return 404; }}
+    location = /README.md {{ return 404; }}
+    location = /api/trade/status {{
+        auth_basic "Account status";
+        auth_basic_user_file /etc/niuniu-status-users;
+        limit_except GET {{ deny all; }}
         proxy_pass http://127.0.0.1:8801;
-        proxy_http_version 1.1;
         proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header Authorization "";
         proxy_connect_timeout 5s;
         proxy_read_timeout 10s;
-        client_max_body_size 256k;
+        add_header Cache-Control "private, no-store" always;
     }}
+    location ^~ /api/trade/ {{ return 404; }}
     location = /manifest.webmanifest {{
         default_type application/manifest+json;
 {{HEADERS}}
@@ -104,13 +109,31 @@ def sh(host: str, command: str, *, data: bytes | None = None, check: bool = True
 
 
 def upload_site(host: str, root: str) -> int:
-    files = sorted(p for p in SITE_SRC.iterdir()
-                   if p.is_file() and not p.name.startswith('.') and p.suffix != '.conf')      # 不带 macOS 的 ._ 副产品；nginx 配置片段只是说明，不上传
-    if not files:
-        raise RuntimeError(f'{SITE_SRC} 里没有页面文件')
+    names = ('index.html', 'app.js', 'style.css', 'sw.js', 'manifest.webmanifest',
+             'icon-180.png', 'icon-192.png', 'icon-512.png')
+    files = [SITE_SRC / name for name in names]
+    for path in files:
+        if not path.is_file():
+            raise FileNotFoundError(path)
     tar = subprocess.run(['tar', '-C', str(SITE_SRC), '-cf', '-'] + [p.name for p in files], capture_output=True, check=True,
                          env={'COPYFILE_DISABLE': '1', 'PATH': '/usr/bin:/bin'})
-    sh(host, f'mkdir -p {shlex.quote(root)} && tar -C {shlex.quote(root)} -xf - && chmod 755 {shlex.quote(root)} && chmod 644 {shlex.quote(root)}/*', data=tar.stdout)
+    # Stage all bytes before switching the entry point and service worker.
+    ordered = [name for name in names if name not in ('index.html', 'sw.js')] + ['index.html', 'sw.js']
+    command = '''set -eu
+root=%s
+mkdir -p "$root" /var/backups/niuniu-mobile
+stage=$(mktemp -d "$root/.release.XXXXXXXX")
+backup=$(mktemp -d /var/backups/niuniu-mobile/static.XXXXXXXX)
+trap 'rm -rf -- "$stage"' EXIT
+tar -C "$stage" -xf -
+for file in %s; do
+    test -s "$stage/$file"
+    chmod 644 "$stage/$file"
+    if test -f "$root/$file"; then cp -p "$root/$file" "$backup/$file"; fi
+done
+for file in %s; do mv "$stage/$file" "$root/$file"; done
+''' % (shlex.quote(root), ' '.join(ordered), ' '.join(ordered))
+    sh(host, command, data=tar.stdout)
     return len(files)
 
 

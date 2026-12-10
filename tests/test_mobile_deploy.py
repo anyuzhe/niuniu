@@ -27,6 +27,16 @@ class RenderTests(unittest.TestCase):
         self.assertNotIn('autoindex', text)
         self.assertEqual(text.count('server_name nb-x.example.com;'), 2)
 
+    def test_status_requires_independent_credentials(self):
+        text = dm.render_nginx('nb-x.example.com', '/www/wwwroot/nb-x.example.com', ssl=True)
+        status = text.split('location = /api/trade/status {', 1)[1].split('location ^~ /api/trade/', 1)[0]
+        self.assertIn('auth_basic_user_file /etc/niuniu-status-users;', status)
+        self.assertIn('limit_except GET { deny all; }', status)
+        self.assertIn('proxy_set_header Authorization "";', status)
+        self.assertIn('private, no-store', status)
+        self.assertIn('location ^~ /api/trade/ { return 404; }', text)
+        self.assertIn('location ~* [.]bak(?:-|$) { return 404; }', text)
+
     def test_rejects_unsafe_values(self):
         for bad in ('x', 'a b.example.com', 'x.example.com;rm', 'EXAMPLE.com', '../x.com', "a'.com"):
             with self.assertRaises(ValueError):

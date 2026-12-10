@@ -294,6 +294,28 @@ class FViewTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.p = Path(self.tmp.name) / 'f_combo.json'
 
+        # These synthetic strategy records have their own verified-history registry.
+        registry = self.p.parent / 'registry.json'
+        registry.write_text(json.dumps(dict(format='niuniu-verified-historical-records-v1', records={})))
+        registry_patch = mock.patch('quantlab.dipbuy.verified_history.REGISTRY', registry)
+        registry_patch.start()
+        self.addCleanup(registry_patch.stop)
+
+    def test_daily_batch_supplies_f7_even_without_legacy_f7_page(self):
+        combo = f_doc()
+        self.write(combo)
+        folder = self.p.parent / '.daily_forward'
+        folder.mkdir()
+        page = {'format': 'niuniu-f7-page-v1', 'def': {'name': 'F7'},
+                'forward': {'dates': ['2026-10-21'], 'series': [1.0]}}
+        release = dict(day='2026-10-21', combo=combo, f7=page, f8={'rows': []})
+        (folder / 'release.json').write_text(json.dumps(release))
+        with mock.patch.object(me, 'F_SOURCE', self.p):
+            result = me._f_view(self.snap(), self.p)
+        self.assertIn('F7', [row['id'] for row in result['defs']])
+        self.assertEqual(result['forward']['release_day'], release['day'])
+        self.assertEqual(result['forward']['f8'], release['f8'])
+
     def tearDown(self):
         self.tmp.cleanup()
 
@@ -554,20 +576,68 @@ class SnapshotAndPublishTests(unittest.TestCase):
             self.assertEqual(me.publish(self.out, self.panel, None, {})['status'], 'skipped')
         push.assert_not_called()
 
+    def test_published_status_access_is_inside_encrypted_snapshot(self):
+        cfg = dict(host='root@h', remote_dir='/srv/x', url='https://test.example', share_live_status=True)
+        def assign(snap, config, passphrase):
+            snap['live_status_access'] = 'only-for-this-test'
+        with self.patched(), mock.patch('quantlab.dipbuy.status_reader.attach_status_access', side_effect=assign) as provision, mock.patch.object(me, 'push_bytes') as push:
+            result = me.publish(self.out, self.panel, None, {}, config=cfg, passphrase=PASS)
+        self.assertEqual(result['status'], 'pushed')
+        provision.assert_called_once()
+        data = push.call_args.args[2]
+        self.assertNotIn(b'only-for-this-test', data)
+        self.assertEqual(me.decrypt_envelope(json.loads(data), PASS)['live_status_access'], 'only-for-this-test')
+
+    def test_status_access_setting_stays_with_configured_site(self):
+        args = dict(host='root@h', remote_dir='/srv/x', url='https://test.example')
+        cfg = me.save_config(self.out, **args)
+        cfg['share_live_status'] = True
+        me._write_private(me._config_path(self.out), json.dumps(cfg))
+        me.save_config(self.out, **args)
+        self.assertTrue(me.load_config(self.out)['share_live_status'])
+        me.save_config(self.out, **dict(args, remote_dir='/srv/other'))
+        self.assertFalse(me.load_config(self.out).get('share_live_status'))
+
     def test_push_bytes_uses_batchmode_and_atomic_move(self):
         with mock.patch.object(me.subprocess, 'run') as run:
-            run.return_value = mock.Mock(returncode=0, stderr=b'')
+            run.return_value = mock.Mock(returncode=0, stdout=me.hashlib.sha256(b'abc').hexdigest().encode() + b'  data.json', stderr=b'')
             me.push_bytes('root@h', '/srv/x/data.json', b'abc')
         cmd = run.call_args.args[0]
         self.assertEqual(cmd[:3], ['ssh', '-o', 'BatchMode=yes'])
-        self.assertIn('mv /srv/x/data.json.tmp /srv/x/data.json', cmd[-1])
+        self.assertRegex(cmd[-1], r'mv /srv/x/data\.json\.[0-9a-f]+\.tmp /srv/x/data\.json; sha256sum /srv/x/data\.json')
         self.assertEqual(run.call_args.kwargs['input'], b'abc')
         for bad in ('relative/x', '/srv/a b', '/srv/x;rm -rf'):
             with self.assertRaises(ValueError):
                 me.push_bytes('root@h', bad, b'')
         with mock.patch.object(me.subprocess, 'run', return_value=mock.Mock(returncode=255, stderr='denied'.encode())):
-            with self.assertRaisesRegex(RuntimeError, 'denied'):
+            with self.assertRaisesRegex(RuntimeError, '远端快照回读校验失败'):
                 me.push_bytes('root@h', '/srv/x/data.json', b'')
+
+        with mock.patch.object(me.subprocess, 'run', return_value=mock.Mock(returncode=0, stdout=b'wrong digest')):
+            with self.assertRaisesRegex(RuntimeError, '远端快照回读校验失败'):
+                me.push_bytes('root@h', '/srv/x/data.json', b'abc')
+
+
+class SnapshotPublicationTests(unittest.TestCase):
+    def test_preview_defers_history_and_preserves_original(self):
+        snap = {'stocks': {'series': {'demo': [1]}},
+                'site_comparison': {'rows': {'A': {'equity': [1,2], 'cagr': 0.2}}},
+                'f_catalog': {'accounts': {'B': {'equity': [1,3]}}},
+                'f': {'defs': [{'backtest': {'equity': [1,4]}}]}}
+        preview = me.preview_snapshot(snap, 'version')
+        self.assertEqual(preview['history_iv'], 'version')
+        self.assertNotIn('stocks', preview)
+        self.assertEqual(preview['site_comparison']['rows']['A'], {'cagr': 0.2})
+        self.assertNotIn('equity', preview['f_catalog']['accounts']['B'])
+        self.assertNotIn('equity', preview['f']['defs'][0]['backtest'])
+        self.assertEqual(snap['f']['defs'][0]['backtest']['equity'], [1,4])
+
+    def test_live_sections_are_validated_individually(self):
+        cfg = {'host':'test','remote_dir':'/test'}
+        snap = {'f_catalog':{'strategies':{'G1':{},'P1':{}}},'live_status_access':'test'}
+        self.assertEqual(set(me._content_receipt(snap, cfg)['sections']), {'G1','P1','live_status_access'})
+        del snap['f_catalog']['strategies']['G1']
+        self.assertNotIn('G1', me._content_receipt(snap, cfg)['sections'])
 
 
 if __name__ == '__main__':

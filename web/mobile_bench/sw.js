@@ -1,6 +1,7 @@
 /* 牛牛策略（手机只读版）：离线外壳。页面文件先缓存，断网时显示上次快照。
    data.json 网络优先，失败时回退缓存；命中缓存时响应头带 x-sw-cache: true，页面据此显示离线提示。 */
-const CACHE = 'niuniu-bench-v23';
+const CACHE = 'niuniu-bench-account-review-v100';
+const SNAPSHOT_CACHE = 'niuniu-bench-encrypted-data';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icon-192.png'];
 
 self.addEventListener('install', (e) => {
@@ -8,36 +9,42 @@ self.addEventListener('install', (e) => {
 });
 
 self.addEventListener('activate', (e) => {
-  e.waitUntil(
-    caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
-      .then(() => self.clients.claim())
-  );
+  e.waitUntil((async () => {
+    const old = (await caches.keys()).filter(k => k.startsWith('niuniu-bench-') && k !== CACHE && k !== SNAPSHOT_CACHE);
+    const data = await caches.open(SNAPSHOT_CACHE);
+    if (!(await data.match('data.json'))) {
+      for (const key of old.slice().reverse()) {
+        const hit = await (await caches.open(key)).match('data.json');
+        if (hit && hit.ok) { await data.put('data.json', hit); break; }
+      }
+    }
+    await Promise.all(old.map(k => caches.delete(k)));
+    await self.clients.claim();
+  })());
 });
-
-function pathnameOf(url) {
-  const p = new URL(url).pathname;
-  return p.endsWith('/') ? './' : (p.split('/').pop() || './');
-}
 
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   const url = new URL(req.url);
-  if (req.method !== 'GET' || url.origin !== self.location.origin) return;
-  const pathname = pathnameOf(req.url);
+  if (req.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')) return;
+  const scope = new URL(self.registration.scope).pathname;
+  if (!url.pathname.startsWith(scope)) return;
+  const pathname = url.pathname.slice(scope.length) || './';
 
-  if (pathname === 'data.json') {
+  // Only the encrypted snapshot and the known app shell may be stored offline.
+  if (!SHELL.includes(pathname) && !['home.json','research.json','data.json'].includes(pathname)) return;
+  if (['home.json','research.json','data.json'].includes(pathname)) {
     // 加密快照：网络优先，失败回退缓存；命中缓存时标记头部，页面据此提示离线
     e.respondWith(
       fetch(req, { cache: 'no-store' })
         .then((res) => {
           if (res.ok) {
             const copy = res.clone();
-            caches.open(CACHE).then((c) => c.put(pathname, copy));
+            e.waitUntil(caches.open(SNAPSHOT_CACHE).then((c) => c.put(pathname, copy)).catch(() => {}));
           }
           return res;
         })
-        .catch(() => caches.match(pathname).then((hit) => {
+        .catch(() => caches.open(SNAPSHOT_CACHE).then(c => c.match(pathname)).then((hit) => {
           if (hit) {
             const hdrs = new Headers(hit.headers);
             hdrs.set('x-sw-cache', 'true');
@@ -54,7 +61,7 @@ self.addEventListener('fetch', (e) => {
       .then((res) => {
         if (res.ok) {
           const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put(pathname, copy));
+          e.waitUntil(caches.open(CACHE).then((c) => c.put(pathname, copy)).catch(() => {}));
         }
         return res;
       })
