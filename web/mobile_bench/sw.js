@@ -1,11 +1,11 @@
 /* 牛牛策略（手机只读版）：离线外壳。页面文件先缓存，断网时显示上次快照。
    data.json 网络优先，失败时回退缓存；命中缓存时响应头带 x-sw-cache: true，页面据此显示离线提示。 */
-const CACHE = 'niuniu-bench-account-review-v100';
+const CACHE = 'niuniu-bench-account-review-v101';
 const SNAPSHOT_CACHE = 'niuniu-bench-encrypted-data';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icon-192.png'];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map(path => new Request(path, {cache:'reload'})))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {

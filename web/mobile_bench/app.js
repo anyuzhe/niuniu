@@ -137,13 +137,13 @@
 
   function renderAfterUpdate(update) {
     var y = window.scrollY;
-    var open = new Set(Array.from(app.querySelectorAll('details[open] > summary'), function (s) { return s.textContent; }));
+    var open = new Set(Array.from(app.querySelectorAll('details[open] > summary'), function (s) { return s.parentNode.dataset.keep || s.textContent; }));
     var scrolls = Array.from(app.querySelectorAll('.scroll'), function (el) { return el.scrollLeft; });
     var focus = document.activeElement;
     var focusId = focus && focus.id, comparison = focus && focus.hasAttribute('data-annual-peer');
     var range = focus && focus.tagName === 'INPUT' ? [focus.selectionStart, focus.selectionEnd] : null;
     if (update) update(); else render();
-    app.querySelectorAll('details > summary').forEach(function (s) { if (open.has(s.textContent)) s.parentNode.open = true; });
+    app.querySelectorAll('details > summary').forEach(function (s) { if (open.has(s.parentNode.dataset.keep || s.textContent)) s.parentNode.open = true; });
     app.querySelectorAll('.scroll').forEach(function (el, i) { if (scrolls[i]) el.scrollLeft = scrolls[i]; });
     var next = focusId ? document.getElementById(focusId) : comparison ? app.querySelector('[data-annual-peer]') : null;
     if (next) {
@@ -190,7 +190,7 @@
     var original = state.snap;
     var button = document.getElementById('refresh');
     if (button) { button.disabled = true; button.textContent = '更新中…'; }
-    var onLive = function () { return state.tab === 'live' || state.tab === 'today'; };
+    var onLive = watchingLive;
     var live = onLive() ? fetchLiveTrade() : null;
     var changed = false;
     try {
@@ -1292,6 +1292,290 @@
     return '<li class="tl-now"><time class="num">' + (mode === 'stale' ? '' : hm(now)) + '</time><span>' + label + '</span></li>';
   }
   // 首页顶部一条实盘状态（数据来自本机 auto_trade.py，经服务器隧道取）
+  // The account and the bond strategy are independent fields. The legacy g1 alias
+  // shares a ledger with G4 and must never appear as a second position.
+  function isP2(d) { return String((d || {}).portfolio || '').toLowerCase()==='p2'; }
+  function panelDay(t) { return (t.f5 || {}).day || String(t.last_run || '').slice(0,10); }
+  function datedPanel(t) {
+    var w=t.web_p2 || {};
+    return w.day===panelDay(t) && w.day===bjToday() ? w : {};
+  }
+  function currentBond(t) {
+    var d=t.detail || {}, g=d.g4 || d.g1 || {};
+    if (d.bond_strategy && String(d.bond_strategy).toLowerCase()!=='g4') return {};
+    if (g.strategy && String(g.strategy).toLowerCase()!=='g4') return {};
+    if (!d.g4 && !g.strategy) return {};
+    return g;
+  }
+  function sameReceipt(t,g) { return g.day===panelDay(t) && g.day===bjToday(); }
+  function timeText(iso) {
+    var stamp=String(iso||'');
+    if (/^\d{4}-\d\d-\d\d[T ]\d\d:\d\d(:\d\d(\.\d+)?)?$/.test(stamp))stamp+='+08:00';
+    var ms=Date.parse(stamp);
+    return Number.isFinite(ms) ? new Date(ms+28800000).toISOString().slice(11,19) : '未回报';
+  }
+  function ageNow(t) {
+    var age=t.heartbeat_age_seconds;
+    var elapsed=Date.now()-Date.parse(liveTrade.receivedAt || '');
+    return isNum(age) && age>=0 ? age+(isNum(elapsed)?Math.max(0,Math.floor(elapsed/1000)):0) : null;
+  }
+  function sectionValues(pairs) {
+    return '<dl class="p2-values">'+pairs.map(function(p){
+      return '<div><dt>'+esc(p[0])+'</dt><dd>'+esc(p[1])+'</dd></div>';
+    }).join('')+'</dl>';
+  }
+  function plainHint(msg) {return '<p class="p2-hint">'+esc(msg)+'</p>';}
+  function panelState(t) {
+    var age=ageNow(t), d=t.detail||{}, g=currentBond(t), w=datedPanel(t);
+    var reason=t.step || '步骤待回报', ok=false;
+    if (!t.running || t.mode==='stopped') reason='程序未运行';
+    else if (age===null || age>300 || !t.last_run) reason='心跳待确认';
+    else if (panelDay(t)!==bjToday()) reason='跨日状态待更新';
+    else if (t.mode!=='live') reason=({observe:'观察模式',handoff:'等待人工确认'})[t.mode] || '模式待核对';
+    else if (String(d.bond_strategy||'').toLowerCase()!=='g4') reason='转债策略待核对';
+    else if (g.status==='review' || (!sameReceipt(t,g) && (g.qty>0 || g.status==='pending'))) reason='转债需人工核对';
+    else if (t.pending || g.status==='pending') reason='运行中 · 委托待核对';
+    else if (/暂停|异常|停机|待核对|失败/.test(reason)) reason=t.step;
+    else if (w.trading===false || reason==='非交易日') reason='非交易日';
+    else {ok=true;reason='实盘运行中';}
+    return {ok:ok,text:reason,age:age};
+  }
+  function bondState(t) {
+    var g=currentBond(t), w=datedPanel(t);
+    if (g.status==='review' || (!sameReceipt(t,g) && (g.status==='pending' || g.qty>0))) return '需人工核对';
+    if (!sameReceipt(t,g)) {
+      if(w.trading===false)return '休市';
+      if (panelDay(t)!==bjToday()) return '等待当日状态';
+      return bjMin()<630?'10:30 准备日线':'等待当日回执';
+    }
+    if (!t.running || ageNow(t)===null || ageNow(t)>300) return '上次回报 · '+(({waiting:'等待入场',pending:'委托待核对',open:'持仓中',done:'已结束',skipped:'已跳过'})[g.status] || '待核对');
+    if (g.status==='pending') return g.cancel_requested?'撤单待确认':(g.side==='sell'?'卖出':g.side==='buy'?'买入':'委托')+'待核对';
+    if (g.status==='waiting' && bjMin()>=690) return '窗口已过，待回执';
+    return ({waiting:'等待入场',open:'持仓中',done:'已结束',skipped:'已跳过'})[g.status] || '状态待回报';
+  }
+  function prepText(t) {
+    var w=datedPanel(t), p=w.preparation || {};
+    if (w.trading===false) return '非交易日';
+    if (!w.day) return '当日数据待核对';
+    if (p.state==='published' && isNum(p.paired) && p.total>0) return '日线配对 '+p.paired+'/'+p.total+' · '+pct(p.paired/p.total,1);
+    if (p.state==='incomplete') return '本批日线待核对';
+    if (!p.state) return '准备状态待回报';
+    return (bjMin()<630?'等待 10:30 更新':'尚无当日批次')+(p.day?' · 上批 '+md(p.day):'');
+  }
+  function mainVerdict(t) {
+    var f=t.f5||{}, r=((t.detail||{}).f5_4||{}).repeat_top;
+    if (f.day!==bjToday()) return '当日决策待回报';
+    if (r && r.day===f.day && r.blocked===true) return '重复最高板，跳过';
+    if (/盘前数据待补/.test(t.step||'') || (bjMin()<565 && /准备阶段异常|日线缺失|补拉失败/.test(f.no_trade_reason||''))) return '盘前数据待补';
+    if (f.no_trade_reason) return f.prep && f.prep.calm?'平稳段，跳过':'主仓跳过';
+    if(t.pending) return '委托待核对';
+    if(t.position) return '已有持仓';
+    if(f.pick && f.pick.trading===true) return '已选 '+(f.pick.code || '候选');
+    return f.prep?'等待竞价结果':'等待盘前准备';
+  }
+  function p2Summary(t) {
+    var p=panelState(t), d=t.detail||{}, w=datedPanel(t), g=currentBond(t);
+    var fd=d.funds||{}, age=isNum(fd.snapshot_age)&&fd.snapshot_age>=0 && p.age!==null ? Math.ceil(fd.snapshot_age+p.age):null;
+    var day=panelDay(t);
+    var rows=Array.isArray(t.denominator_receipts)?t.denominator_receipts.filter(Boolean):[];
+    var receipt=rows.find(function(r){return r.day===day && day===bjToday();});
+    var total=receipt && isNum(receipt.expected) && isNum(receipt.verified) ?
+      '分母验收 '+receipt.verified+'/'+receipt.expected:'分母回执待更新';
+    var prep=(t.f5||{}).prep || {};
+    if(prep.day===day && day===bjToday() && isNum(prep.n_cands))total='候选 '+prep.n_cands+' 只 · '+total;
+    var html='<section class="card p2-board" data-p2-board><div class="p2-title"><h2>P2 <small>实盘组合</small></h2><strong class="p2-badge '+(p.ok?'ok':'warn')+'">'+esc(p.text)+'</strong></div>'+
+      '<p class="p2-stage">'+esc(day || '日期待回报')+' · '+esc(t.step || '步骤待回报')+'</p>';
+    if(!p.ok && !['非交易日','运行中 · 委托待核对'].includes(p.text))html+='<div class="banner warn">以下为最近一次回报，不能据此确认当前交易状态。</div>';
+    if (t.message) html+=plainHint(t.message);
+    if (t.web_p2 && t.web_p2.unavailable) html+=plainHint('附加核验暂不可用，以下仅展示交易程序回报。');
+    html+='<div class="p2-legs"><div><span>F7-7 · F5-4 与 D4</span><b>'+esc(mainVerdict(t))+'</b><small>'+esc(total)+'</small></div>'+
+      '<div><span>G4 · 转债日内</span><b>'+esc(bondState(t))+'</b><small>'+esc(prepText(t))+'</small></div></div>';
+    if(t.pending || g.status==='pending' || g.status==='review' || (!sameReceipt(t,g) && g.qty>0)){
+      var items=[];
+      if(t.pending)items.push('股票 '+(t.pending.code||'')+' 委托待核对');
+      if(g.status==='pending'||g.status==='review'||(!sameReceipt(t,g)&&g.qty>0))items.push('G4 '+(g.code||'')+' '+bondState(t));
+      html+='<div class="banner warn">'+esc(items.join(' · '))+'。未收到终态前保留在途记录。</div>';
+    }
+    if (receipt && (receipt.expected!==receipt.verified || (receipt.missing||[]).length))html+='<div class="banner warn">量比分母仍有缺项，请查看验收明细。</div>';
+    if (w.trading!==false && day===bjToday() && bjMin()>=630 && bjMin()<690 && (!sameReceipt(t,g) || g.status==='waiting') && (w.preparation||{}).state!=='published')
+      html+='<div class="banner warn">尚未核实今天的转债日线。11:30 入场窗口关闭。</div>';
+    html+='<div class="p2-clock">'+[['页面读取',timeText(liveTrade.receivedAt)],['程序心跳',timeText(t.last_run)],['券商快照',age===null?'未回报':age<60?age+' 秒前':Math.floor(age/60)+' 分钟前']].map(function(x){
+      return '<span>'+esc(x[0])+'<b>'+esc(x[1])+'</b></span>';
+    }).join('')+'</div>';
+    if (age!==null && age>45)html+=plainHint('券商快照距今超过 45 秒，持仓和委托以新回报为准。');
+    return html+'<div class="p2-links"><a href="#P2">P2 规则与回测</a><a href="#G4">G4 规则与回测</a>'+
+      (state.tab==='today'?'<a href="#live">实盘详情</a>':'')+'</div></section>';
+  }
+  function p2Bond(t) {
+    var w=datedPanel(t), p=w.preparation||{}, g=currentBond(t), same=sameReceipt(t,g), fields=[];
+    var html='<section class="card p2-focus" data-g4><h2>G4 转债日内<small>'+esc(bondState(t))+'</small></h2>';
+    html+=plainHint(prepText(t));
+    if(p.state==='published') {
+      html+=plainHint(({'MK0354':'东财行情名单','RPT_BOND_CB_LIST':'东财发行表补位','same_day':'当日缓存'}[p.source] || '来源待回报')+
+        ' · 收盘日 '+p.previous+' · 批次一致。日线配对与 11:29 行情覆盖分别核验。');
+    }
+    if (!same) {
+      if(g.day)html+=plainHint('上次账本 '+g.day+'，不计入今天的执行结果。');
+      if(!g.qty && !['review','pending'].includes(g.status))return html+'</section>';
+    }
+    if(g.code || g.filter_code)fields.push(['标的',g.code || g.filter_code]);
+    var m=g.market||{};
+    if(m.day===g.day && isNum(m.valid) && m.total>0){
+      fields.push(['排名有效行情',m.valid+'/'+m.total+' · '+pct(m.valid/m.total,1)]);
+      fields.push(['核验时点',timeText(m.as_of)]);
+      if(isNum(m.fallback))fields.push(['需备用报价',m.fallback+' 只']);
+    }
+    if(g.entry_filter) fields.push(['两分钟过滤',({skip:'达到阈值，跳过',pass:'通过',unavailable:'采样不足，沿用原入场'})[g.entry_filter]||'待核对']);
+    if(isNum(g.ret2))fields.push(['中间价涨幅',pct(g.ret2,3,true)]);
+    if(Array.isArray(g.sample_mids)&&g.sample_mids.length===2)fields.push(['两次中间价',g.sample_mids.join(' → ')]);
+    if(g.status==='pending'){
+      fields.push(['合同号',g.order_id||'回执待确认'],['委托量 / 限价',(g.order_qty || '—')+' 张 · '+num(g.price,3)+' 元']);
+      if(g.cancel_requested)fields.push(['撤单','已申请，等待终态']);
+    }
+    if(isNum(g.qty))fields.push(['已确认持仓',g.qty+' 张']);
+    if(g.qty>0){
+      if(g.missing_avg_order || g.basis_waiting || !(Number(g.entry)>0))fields.push(['买入均价','待核实，保留定时平仓']);
+      else {
+        fields.push(['买入均价',num(g.entry,4)],['当前止损',num(g.stop,3)]);
+        var target=Number(g.tp_exact || g.tp);
+        if(isNum(target) && target>0)fields.push(['止盈触发线','卖一严格超过 '+num(target,5)],['止盈挂价',(Math.ceil(target*1000-1e-8)/1000).toFixed(3)]);
+      }
+      if(g.risk_exit)fields.push(['退出状态','已触发风险退出']);
+    }
+    var reserve=g.main_reserve||{};
+    if(same && (g.status==='open'||g.status==='pending') && reserve.day===g.day && isNum(reserve.amount))
+      fields.push(['主仓预留记录',money(reserve.amount)+' 元 · '+(reserve.code||'')]);
+    if(fields.length)html+=sectionValues(fields);
+    if(g.note)html+=plainHint(g.note);
+    return html+'</section>';
+  }
+  function repeatPanel(t) {
+    var f=t.f5 || {}, day=f.day, w=datedPanel(t), r=((t.detail || {}).f5_4 || {}).repeat_top;
+    if (w.trading===false) return '';
+    if (!r || r.day!==day || day!==bjToday()) r=null;
+    var recent=(r && r.history) || w.top5 || [];
+    var rows=Array.isArray(recent)?recent.filter(function(x){return x && x.day<day;}).slice(-5):[];
+    var heading=r ? (r.blocked===true?'命中，跳过且不递补':r.blocked===false?'未命中本项过滤':'结论待回报') :
+      f.day!==bjToday()?'等待当日回报':f.no_trade_reason?'本次未收到排名回执':'等待竞价排名';
+    var html='<section class="card p2-focus" data-repeat-top><h2>F5-4 近五日第一名</h2>'+
+      '<p class="p2-result'+(r && r.blocked?' caution':'')+'">'+esc(heading)+'</p>';
+    if(r){
+      html+=sectionValues([['本次第一名',r.code||'—'],['第一名 / 市场最高',num(r.streak_y,0)+' 板 / '+num(r.market_max,0)+' 板'],
+        ['曾居首日',Array.isArray(r.matches)?r.matches.map(md).join('、')||'无':'未回报']]);
+    }else if(w.gate)html+=plainHint('盘前门控资料覆盖 '+w.gate.count+' 只 · '+(w.gate.phase||'阶段待核对')+'。实际候选数量以主仓准备结果为准。');
+    if(rows.length)html+='<ol class="p2-history">'+rows.map(function(x){
+      var matched=r && Array.isArray(r.matches) && r.matches.includes(x.day);
+      return '<li'+(matched?' class="match"':'')+'><span>'+esc(md(x.day))+'</span><b>'+esc(x.code||'缺记录')+'</b>'+(matched?'<small>重复</small>':'')+'</li>';
+    }).join('')+'</ol>';
+    if(rows.length!==5 || rows.some(function(x){return !x.code;}))html+=plainHint('五日记录有空缺，不使用更早的排名填补。');
+    return html+plainHint('近五个交易日重复居首，且并列或独占市场最高板并达到 4 板，主仓当天跳过。这里记录的是第一名，与实际成交可能不同。')+'</section>';
+  }
+  function addBondSchedule(rows,t) {
+    var w=datedPanel(t), g=currentBond(t), same=sameReceipt(t,g), d=t.detail||{};
+    if(w.trading===false || (d.bond_strategy && String(d.bond_strategy).toLowerCase()!=='g4'))return;
+    var posted=(w.preparation||{}).state==='published', status=same?g.status:'';
+    var skipped=status==='skipped', finished=status==='done', review=status==='review';
+    var selling=status==='pending' && g.side==='sell';
+    function add(at,label,stage,note){
+      if(!rows.some(function(x){return x && x.at===at && /G4/i.test(x.label);}))
+        rows.push({at:at,label:'G4 '+label,state:stage,note:note||''});
+    }
+    var known=['open','pending','review','done','skipped'].includes(status);
+    add('10:30','准备日线',posted?'done':known?'unknown':'todo',prepText(t));
+    add('11:25','核对闲置资金','info','主仓预留和冻结资金优先');
+    var sample=g.entry_filter;
+    add('11:26:57','第一次盘口采样',same && sample?(sample==='unavailable'?'unknown':'done'):'info','与第二次采样统一核验');
+    add('11:28:57','第二次盘口采样',same && sample?(sample==='unavailable'?'unknown':'done'):'info',
+      same && sample==='unavailable'?'样本不足，沿用原入场':'两次中间价计算涨幅');
+    add('11:29','选券与入场',skipped?'skipped':review?'review':status==='pending'&&!selling?'pending':
+      status==='open'||selling||finished?'done':'todo',same && g.note?g.note:'11:30 关闭，不补单');
+    add(d.bond_flatten || '14:45','到时平仓',skipped?'skipped':finished?'done':review?'review':selling?'pending':'todo','按实际余量处理');
+    add('14:55','余仓核对',skipped?'skipped':finished?'done':review?'review':'todo','余仓需人工核对');
+  }
+
+  function p2Schedule(t,rows,day) {
+    var now=bjNow().toISOString().slice(11,19), today=bjToday(), next='', w=datedPanel(t);
+    if(w.trading===false)return '<section class="card"><h2>交易日程</h2>'+plainHint('今天休市，没有当日执行计划。')+'</section>';
+    var order=function(x){return x.at.length===5?x.at+':00':x.at;};
+    var stages={done:'已处理',review:'待核对',pending:'在途',skipped:'已跳过',unknown:'无回执',info:'计划时点',infoOnly:'计划时点',todo:'待执行',next:'下一项',active:'窗口内',past:'时点已过'};
+    var list=rows.filter(function(x){return x && typeof x.at==='string';}).sort(function(a,b){return order(a).localeCompare(order(b));});
+    var isToday=day===today, over=day<today;
+    var stale=!t.running || ageNow(t)===null || ageNow(t)>300;
+    var html=list.map(function(r){
+      var status=r.state, at=order(r), passed=over || (isToday && at<now);
+      if(status==='next')status='todo';
+      if (stale && (status==='todo'||status==='info'))status=passed?'unknown':'infoOnly';
+      if(status==='todo' || status==='info'){
+        if(passed){
+          if(status==='info')status='past';
+          else if(isToday && ((at==='11:29:00' && now<'11:30:00')||(at==='10:30:00' && now<'11:29:00')))status='active';
+          else status='unknown';
+        }else if(!next){status='next';next=r.at+' '+r.label;}
+      }
+      return '<li class="p2-event '+(status==='next'||status==='active'?'upcoming':'')+'"><time>'+esc(r.at)+'</time><div><b>'+esc(r.label)+'</b>'+
+        (r.note?'<small>'+esc(r.note)+'</small>':'')+'</div><span>'+esc(stages[status]||'待核对')+'</span></li>';
+    }).join('');
+    return '<section class="card p2-focus"><h2>交易日程<small>'+esc(day)+'</small></h2>'+
+      plainHint(stale?'当前心跳未核实，下方为计划和上次回报。':next?'下一项 '+next:over?'历史计划':'没有后续计划时点')+'<ol class="p2-agenda">'+html+'</ol></section>';
+  }
+
+  var p2Catalog={
+    P2:{shortName:'股票与转债共用账户',family:'实盘组合',formula:'F7-7 ＋ G4',rule:'F5-4 与 D4 优先，G4 使用已核实的闲置资金。',rulesTitle:'P2 组合规则'},
+    G4:{shortName:'午前转债日内',family:'可转债日内',formula:'G1 选券 ＋ 两分钟过滤 ＋ 移动止损',rule:'只在 P2 组合内执行，不单独启动。',rulesTitle:'G4 交易规则'}
+  };
+  var webStudy={};
+  function loadStudy(){
+    var owner=webStudy, access=(state.snap||{}).live_status_access;
+    if(owner.loading || owner.data || owner.failed || !access)return;
+    owner.loading=true;
+    abortableFetch('/api/trade/status?view=p2_study',12000,{credentials:'omit',redirect:'error',headers:{Authorization:'Basic '+btoa('site-reader:'+access)}})
+      .then(function(res){if(!res.ok) throw new Error('status');return res.json();})
+      .then(function(data){
+        if(data.version!==1 || !Array.isArray(data.P2) || !Array.isArray(data.G4))throw new Error('study');
+        owner.data=data;
+      }).catch(function(){owner.failed=true;})
+      .finally(function(){
+        owner.loading=false;
+        if(owner!==webStudy || state.phase!=='ready' || state.tab!=='strategies')return;
+        if(state.detail==='P2' || state.detail==='G4')renderAfterUpdate();
+      });
+  }
+  function comparisonPanel(id) {
+    loadStudy();
+    var rows=webStudy.data && webStudy.data[id], bond=id==='G4';
+    var title='<section class="card p2-focus" data-p2-study><h2>历史回放 · '+(bond?'G4 对 G1':'P2 对 P1')+'</h2>';
+    if(!rows)return title+(webStudy.failed?'<p>回放暂时不可用，实盘状态独立更新。</p><button class="btn" data-retry-study>重试回放</button>':
+      plainHint(webStudy.loading?'正在读取已核对的回测汇总…':'此快照缺少只读权限。'))+'</section>';
+    var last=bond?'2026-12-08':'2026-11-06', compare=bond?'G1':'P1';
+    var metric=function(v){return bond?money(v):num(v,2)+'%';};
+    function change(v){return (v>0?'+':'')+money(v)+' 元';}
+    function group(arr){
+      if(!arr.length)return '';
+      return '<div class="scroll" role="region" aria-label="回测对照表" tabindex="0"><table class="tbl p2-study"><thead><tr><th>期间</th><th>'+compare+'</th><th>'+id+'</th><th>增量（元）</th></tr></thead><tbody>'+
+        arr.map(function(r){
+          var period=({'all':'全期','2024+':'2024 起','2025+':'2025 起'})[r.period]||r.period;
+          return '<tr><th scope="row">'+esc(period)+'</th><td>'+esc(metric(r.base))+'<small>'+esc(metric(r.base_dd))+'</small></td>'+
+            '<td>'+esc(metric(r.current))+'<small>'+esc(metric(r.current_dd))+'</small></td><td>'+esc(change(r.gain).replace(' 元',''))+'<small>'+esc(r.wins)+'/5 档改善</small></td></tr>';
+        }).join('')+'</tbody></table></div>';
+    }
+    var newer=rows.find(function(r){return r.period==='2024+';});
+    var html=title+plainHint('截至 '+last+' · 每组 30 万元 · 额外入场延迟 0、3、6、9、12 秒，五档等权。');
+    if(newer)html+='<div class="p2-highlight"><span>2024 年起累计增量</span><strong>'+esc(change(newer.gain))+'</strong></div>';
+    html+=plainHint(bond?'每日独立预算，不复投。上行为净收益，下行为按平仓损益统计的最大回撤，单位均为元。':'股票和转债共用资金。上行为区间收益，下行为按每日收盘权益计算的最大回撤。');
+    html+=group(rows.filter(function(r){return !/^\d{4}$/.test(r.period);}).reverse());
+    html+='<details data-keep="annual-'+id+'"><summary>2020 年以来逐年对照</summary>'+
+      group(rows.filter(function(r){return /^\d{4}$/.test(r.period);}).reverse())+plainHint('逐年分别计算，2026 年为不完整年度。')+'</details>';
+    return html+plainHint(bond?'2023 年净收益低于 G1。历史 L2 和实盘公开盘口存在差异，回撤未反映盘中全部浮亏。':'2023、2025 单年结果低于 P1。组合增量含股票仓位和复利差异，未纳入后加的五日最高板过滤。')+
+      plainHint('来源为 12 月 13 日配对回放。选参使用过样本，结果不代表实际账户收益。')+'</section>';
+  }
+  function p2Detail(s,id) {
+    var bond=id==='G4', def=p2Catalog[id];
+    var lines=(((webStudy.data||{}).rules||{})[id] || []);
+    if(!Array.isArray(lines) || !lines.length)lines=[def.rule];
+    return '<section class="card p2-focus"><h2>'+esc(def.rulesTitle)+'</h2><b>'+esc(def.formula)+'</b><ol class="p2-rules">'+lines.map(function(v){return '<li>'+esc(v)+'</li>';}).join('')+
+      '</ol><div class="p2-links"><a href="#live">查看实盘</a><a href="#'+(bond?'P2':'G4')+'">'+(bond?'P2 组合':'G4 转债')+'</a><a href="#'+(bond?'G1':'P1')+'">原版 '+(bond?'G1':'P1')+'</a></div></section>'+comparisonPanel(id);
+  }
+
   function isP1(detail) {
     return String((detail || {}).portfolio || '').toLowerCase() === 'p1';
   }
@@ -1350,6 +1634,7 @@
     var d = t.detail || {}, plan = d.plan || {}, day = (t.f5 || {}).day || String(t.last_run || '').slice(0,10);
     if (!day || !Array.isArray(plan.rows)) return '<p class="empty">交易日计划待回报。</p>';
     var g = d.g1 || {}, same = g.day === day, rows = plan.rows.map(function(r){return Object.assign({},r);});
+    if (isP2(d)) { addBondSchedule(rows,t); return p2Schedule(t,rows,day); }
     if (isP1(d)) {
       var entry = same && (g.status === 'skipped' ? 'skipped' : ['open','done'].includes(g.status) ? 'done' :
         ['pending','review'].includes(g.status) ? 'review' : 'todo');
@@ -1373,50 +1658,57 @@
       table+'</tbody></table></div></section>';
   }
   function coverageCard(t) {
-    var rows = t.denominator_receipts || [];
+    var rows = Array.isArray(t.denominator_receipts)?t.denominator_receipts.filter(Boolean):[];
     var detail = t.detail || {}, inventory = detail.f5_1_denom;
     var html = rows.slice(-2).map(function(r){
       var missing = Array.isArray(r.missing) ? r.missing : [];
       var sources = Object.entries(r.sources || {}).map(function(pair){return pair[0]+' '+pair[1];}).join('，');
-      return '<details><summary>'+esc(r.day)+' 候选及持仓 <b>'+esc(r.verified)+'/'+esc(r.expected)+'</b></summary><p>验收 '+esc(dt(r.checked_at))+
+      return '<details data-keep="coverage-'+esc(r.day)+'"><summary id="receipt-'+esc(r.day)+'">'+esc(r.day)+' 候选及持仓 <b>'+esc(r.verified)+'/'+esc(r.expected)+'</b></summary><p>验收 '+esc(dt(r.checked_at))+
         ' · 缺件 '+esc(missing.length ? missing.join('、') : '0 只')+'</p><p>样本日来源 · '+esc(sources || '未记录')+'</p></details>';
     }).join('');
     if (inventory) html += '<details><summary>当前目录库存</summary><p>共 '+esc(inventory.files)+' 份，当日 '+esc(inventory.ok_today)+' 份，后续交易日 '+esc(inventory.future)+' 份，历史 '+esc(inventory.stale)+' 份。</p></details>';
     return '<section class="card"><h2>量比分母验收</h2>'+(rows.length ? '' : '<p>暂无按日验收回执。</p>')+html+'</section>';
   }
   function contractCard(t, onlyOpen) {
-    var d=t.detail || {}, all=d.orders, fills=d.fills || [];
+    var d=t.detail || {}, all=d.orders, fills=Array.isArray(d.fills)?d.fills.filter(Boolean):[];
+    var awaiting=t.pending || (isP2(d) && ['pending','review'].includes(currentBond(t).status));
     var terminal=['filled','cancelled','canceled','rejected','expired'];
     function incomplete(o){return !terminal.includes(o.status);}
     var states={working:'已报',submitted:'已报',partial:'部分成交',filled:'全部成交',cancelled:'已撤',canceled:'已撤',rejected:'废单',expired:'已过期'};
-    var rows = (all || []).slice().sort(function(a,b){return Number(incomplete(b))-Number(incomplete(a));});
+    var rows = (Array.isArray(all)?all:[]).filter(Boolean).sort(function(a,b){return Number(incomplete(b))-Number(incomplete(a));});
     var count=rows.filter(incomplete).length;
     if(onlyOpen) rows=rows.filter(incomplete);
     var html=rows.map(function(o){
       var id=String(o.htbh || o.id || ''), day=o.date, q=o.quantity, f=o.filled;
       var left=isNum(q) && isNum(f) && q>=f && f>=0 ? q-f : null;
-      var matches=fills.filter(function(x){return id && day && x.date===day && String(x.htbh || '')===id && x.code===o.code;});
+      var conflict=o.htbh && o.id && String(o.htbh)!==String(o.id);
+      var stable=encodeURIComponent([day,id,o.code,o.side].join('-'));
+      var matches=fills.filter(function(x){
+        return !conflict && id && day && x.date===day && String(x.htbh || '')===id &&
+          o.code && x.code===o.code && (!x.side || !o.side || x.side===o.side);
+      });
       var late=incomplete(o) && day && (day<bjToday() || (day===bjToday() && bjMin()>=900));
       var body='<p>合同 '+esc(id || '待回报')+' · '+esc(day || '日期待回报')+
         ' · 委托价 '+esc(o.price == null ? '—' : o.price)+' · 券商快照约 '+esc(brokerTime(t))+'</p>';
       body+=matches.length ? '<ul>'+matches.map(function(x){return '<li>'+esc(x.time || '时间待回报')+' · '+esc(x.quantity)+' × '+esc(x.price)+'</li>';}).join('')+'</ul>' : '<p>本次快照没有匹配到该合同的分笔成交。</p>';
-      return '<details><summary><b>'+esc(o.name || o.code)+' '+esc(({buy:'买',sell:'卖',repo:'逆回购'})[o.side] || o.side || '')+'</b> · '+
-        esc(states[o.status] || o.status_text || '未知')+(late?' · 终态待核对':'')+'<br>委托 '+esc(q == null ? '—' : q)+' · 已成 '+esc(f == null ? '—' : f)+' · 剩余 '+esc(left == null ? '—' : left)+'</summary>'+body+'</details>';
+      return '<details data-keep="contract-'+stable+'"><summary id="contract-'+stable+'"><b>'+esc(o.name || o.code)+' '+esc(({buy:'买',sell:'卖',repo:'逆回购'})[o.side] || o.side || '')+'</b> · '+
+        esc(states[o.status] || o.status_text || '未知')+(late?' · 终态待核对':'')+'<br>委托 '+esc(q == null ? '—' : q)+' · 已成 '+esc(f == null ? '—' : f)+(incomplete(o)?' · 剩余 ':' · 未成 ')+esc(left == null ? '—' : left)+'</summary>'+body+'</details>';
     }).join('');
-    return '<section class="card"><h2>'+(onlyOpen?'未完成合同':'按合同核对委托')+'<small>'+(!Array.isArray(all)?'未回报':count+' 笔待终态')+'</small></h2>'+
-      (html || '<p>'+(!Array.isArray(all)?'券商委托明细待回报。':onlyOpen?'本次快照没有未完成合同。':'本次快照无委托记录。')+'</p>')+'</section>';
+    return '<section class="card"><h2>'+(onlyOpen?'未完成合同':'按合同核对委托')+'<small>'+(!Array.isArray(all)?'未回报':!count && awaiting?'待核对':count+' 笔待终态')+'</small></h2>'+
+      (html || '<p>'+(!Array.isArray(all)?'券商委托明细待回报。':awaiting?'程序仍有待核对记录，等待券商快照。':onlyOpen?'本次快照没有未完成合同。':'本次快照无委托记录。')+'</p>')+'</section>';
   }
   var todayMode='live';
   function homeStatus(){
     var strip=liveStrip(), t=liveTrade.data;
     if (!t || liveTrade.error || todayMode!=='live') return strip;
+    if(isP2(t.detail))return p2Summary(t)+contractCard(t,true)+p2Bond(t)+repeatPanel(t)+scheduleCard(t)+coverageCard(t);
     return strip+clockLine(t)+contractCard(t,true)+scheduleCard(t)+coverageCard(t);
   }
 
   function liveStrip() {
     if (!liveTrade.loaded) { fetchLiveTrade().then(updateLiveRegion); return '<p class="small muted">正在读取实盘状态…</p>'; }
     var t = liveTrade.data || {};
-    if (liveTrade.error) return '<section class="card tight"><div class="banner warn small">实盘状态取不到：' + esc(liveTrade.error) + '</div></section>';
+    if (liveTrade.error) return '<section class="card tight"><div class="banner warn small">实盘状态取不到：' + esc(liveTrade.error) + '</div><button class="btn" id="live-refresh">重试状态查询</button></section>';
     var modeTxt = { stopped: '已停止', observe: '观察模式', live: '实盘模式', handoff: '等待人工确认' };
     var chip = t.running ? '● 实盘运行中' : '○ 实盘未运行';
     var txt = (t.step || '') + (t.position ? '｜持仓 ' + (t.position.name || t.position.code) + '×' + t.position.quantity : '');
@@ -1459,7 +1751,7 @@
     var heads=Array.from(main.querySelectorAll('h2')).filter(function(h){return !h.closest('details');});
     if(heads.length<4)return;
     var label=document.createElement('label'),sel=document.createElement('select');
-    label.className='section-picker small';label.appendChild(document.createTextNode('跳到本页 '));label.appendChild(sel);
+    sel.id='panel-jump';label.className='section-picker small';label.appendChild(document.createTextNode('跳到本页 '));label.appendChild(sel);
     sel.add(new Option('选择内容',''));
     heads.forEach(function(h,i){var title=h.firstChild && h.firstChild.textContent.trim();if(title)sel.add(new Option(title,String(i)));});
     sel.onchange=function(){if(sel.value==='')return;var h=heads[Number(sel.value)];sel.value='';h.setAttribute('tabindex','-1');h.focus({preventScroll:true});h.scrollIntoView({block:'start'});};
@@ -1620,10 +1912,10 @@
   }
 
   function catalogRecords(s) {
-    return (s.f_catalog || {}).strategies || {};
+    return Object.assign({},p2Catalog,(s.f_catalog || {}).strategies || {});
   }
   function accountLabel(s, id, fallback) {
-    var catalog = s.f_catalog || {}, strategy = (catalog.strategies || {})[id];
+    var catalog = s.f_catalog || {}, strategy = catalogRecords(s)[id];
     if (strategy && strategy.shortName) return id + ' · ' + strategy.shortName;
     return (catalog.accountLabels || {})[id] || fallback || id;
   }
@@ -1841,7 +2133,7 @@
     entries.forEach(function(x){
       if(!groups.has(x.family))groups.set(x.family,[]);
       groups.get(x.family).push(sRow(x.page,esc(x.name),esc(x.info),
-        x.row?'同窗年化 '+pct(x.row.cagr,2):x.definition.study?(x.id==='P1'?'全闲钱模拟年化 ':'专项年化 ')+pct(x.definition.study.rows[1].cagr,2):'同窗收益待发布',x.row?'最大回撤 '+pct(x.row.mdd,2):x.definition.study?x.definition.study.model:''));
+        x.row?'同窗年化 '+pct(x.row.cagr,2):x.definition.study?(x.id==='P1'?'全闲钱模拟年化 ':'专项年化 ')+pct(x.definition.study.rows[1].cagr,2):p2Catalog[x.id]?'查看专项对照':'同窗收益待发布',x.row?'最大回撤 '+pct(x.row.mdd,2):x.definition.study?x.definition.study.model:''));
     });
     var order=['实盘组合','可转债日内','主仓＋D4','主仓选股','股票＋ETF','配置指数','低吸策略','龙头打板'];
     var families=order.filter(function(f){return groups.has(f);}).concat(Array.from(groups.keys()).filter(function(f){return !order.includes(f);}));
@@ -1945,6 +2237,7 @@
   // ------------------------------------------------------------------ 实盘状态（F5 详情页）
   var liveTrade = { loaded: false, data: null, error: '', pending: null };
   function clearStatus() {
+    webStudy={};
     liveTrade = { loaded: false, data: null, error: '', pending: null };
   }
   function fetchLiveTrade() {
@@ -1960,15 +2253,21 @@
     if (liveTrade.pending) return liveTrade.pending;
     liveTrade.pending = abortableFetch('/api/trade/status', 15000, {credentials:'omit', redirect:'error', headers:{Authorization:'Basic ' + btoa('site-reader:' + access)}})
       .then(function (r) { if (r.status===401 || r.status===403) { throw new Error('站点只读权限已更新，请刷新网页'); } if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
-      .then(function (d) { if(owner!==liveTrade)return; liveTrade.loaded = true; liveTrade.data = d; liveTrade.receivedAt = new Date().toISOString(); liveTrade.error = ''; })
+      .then(function (d) { if(owner!==liveTrade)return; if (!d || Array.isArray(d) || typeof d!=='object' || typeof d.running!=='boolean') throw new Error('实盘回报格式异常'); liveTrade.loaded = true; liveTrade.data = d; liveTrade.receivedAt = new Date().toISOString(); liveTrade.error = ''; })
       .catch(function (e) { if(owner!==liveTrade)return; liveTrade.loaded = true; liveTrade.data = null; liveTrade.error = String(e.message || e); })
       .finally(function () { owner.pending = null; });
     return liveTrade.pending;
   }
+  function watchingLive(){
+    return state.phase==='ready' && (state.tab==='live' || (state.tab==='today' && todayMode==='live'));
+  }
   function updateLiveRegion() {
     var region = app.querySelector('[data-live-region]');
     if (!region || !liveTrade.loaded) return;
-    renderAfterUpdate(function () { region.innerHTML = state.tab === 'today' ? homeStatus() : viewLivePage(state.snap);if(state.tab==='live'){var chooser=app.querySelector('.section-picker');if(chooser)chooser.remove();sectionPicker();} });
+    renderAfterUpdate(function () { region.innerHTML = state.tab === 'today' ? homeStatus() : viewLivePage(state.snap);var chooser=app.querySelector('.section-picker');if(chooser)chooser.remove();sectionPicker(); });
+    var note=document.getElementById('live-announcement'), t=liveTrade.data;
+    var msg=liveTrade.error?'实盘查询失败':(t && isP2(t.detail)?'P2 '+panelState(t).text+'，主仓 '+mainVerdict(t)+'，G4 '+bondState(t):'');
+    if(note && msg!==note.textContent) note.textContent=msg;
   }
 
   function viewLivePage(s) {
@@ -2056,7 +2355,8 @@
         ' · 昨日开幅 ' + (isNum(pick.gap_D) ? esc((pick.gap_D * 100).toFixed(2)) + '%' : '待回报') +
         (isNum(pick.seal_min) ? ' · 昨日首封 ' + (pick.seal_min === 0 ? '竞价' : esc(pick.seal_min) + ' 分') : '') + '</p>';
     }
-    if (f5.no_trade_reason) html += '<p class="small"><b>主仓跳过</b> · ' + esc(f5.no_trade_reason) + '</p>';
+    if (isP2(det) && mainVerdict(t)==='盘前数据待补') html+=plainHint('盘前资料尚在补拉，等待最终决策。');
+    else if (f5.no_trade_reason) html += '<p class="small"><b>主仓跳过</b> · ' + esc(f5.no_trade_reason) + '</p>';
     else if (f5.pick && f5.pick.trading === true) html += '<p class="small">实盘已选股，等待入场信号或查看下方成交记录。</p>';
     else html += '<p class="small">选股结果待实盘回报。</p>';
     return html + '</div>';
@@ -2076,11 +2376,12 @@
     var st = run && !stale ? 'ok' : 'warn';
     var html = '<section class="card"><h2>实盘运行' + (isP1(det) ? ' · P1' : '') + (t.account ? '<small>' + esc(t.account) + '</small>' : '') + '</h2>' +
       '<div class="banner ' + st + '"><b>' + (run ? (stale ? '心跳待确认' : '● 运行中') : '○ 未运行') + '</b> — ' + esc(modeTxt[mode] || mode) + '</div>';
-    html += clockLine(t) + contractCard(t,false);
-    if (t.step) html += '<p class="small">当前步骤：' + esc(t.step) + '</p>';
+    if(isP2(det)) html=p2Summary(t)+contractCard(t,false)+p2Bond(t)+repeatPanel(t)+'<section class="card"><h2>股票与账户</h2>';
+    else html += clockLine(t) + contractCard(t,false);
+    if (!isP2(det) && t.step) html += '<p class="small">当前步骤：' + esc(t.step) + '</p>';
 
     var stratKey = String(det.strategy || '').toLowerCase().replace(/_/g,'-');
-    if (STRAT_LABEL[stratKey]) html += '<p class="small">' + (isP1(det) ? '股票策略（含 D4）' : '当前策略') + '：<b>' + esc(accountLabel(state.snap,STRAT_LABEL[stratKey])) + '</b>' +
+    if (STRAT_LABEL[stratKey]) html += '<p class="small">' + (isP1(det) || isP2(det) ? '股票策略（含 D4）' : '当前策略') + '：<b>' + esc(accountLabel(state.snap,STRAT_LABEL[stratKey])) + '</b>' +
       (det.pick_rule ? '（买入 ' + esc(String(det.pick_rule).toUpperCase()) + '）' : '') + '</p>';
     if (stratKey === 'f7-5' || stratKey === 'f7-7') html += '<p class="small" data-live-open-gap><b>亏损异动条件 · 高开至少 7%</b></p>';
     var liveDef=stratKey==='f7-7' && catalogRecords(state.snap)['F7-7'];
@@ -2138,7 +2439,7 @@
       }
     }
     // ---- 接下来的动作 ----
-    html += scheduleCard(t) + coverageCard(t);
+    html += '</section>'+scheduleCard(t) + coverageCard(t)+'<section class="card"><h2>持仓与今天的决策</h2>';
     if (t.position) {
       html += '<h3 class="sub">当前持仓</h3><div class="tiles">' +
         '<div class="tile"><span>股票</span><b>' + esc(t.position.name || t.position.code) + '</b></div>' +
@@ -2154,7 +2455,7 @@
     }
     var f5 = t.f5 || {}, pp = f5.prep || {}, pk = f5.pick;
     if (pp.day) {
-      html += '<h3 class="sub">今天怎么判的<small>' + esc(md(pp.day)) + '，D = ' + esc(md(pp.prev)) + '</small></h3>' +
+      html += '<h3 class="sub">'+(pp.day===bjToday()?'今天怎么判的':'历史决策')+'<small>' + esc(md(pp.day)) + '，D = ' + esc(md(pp.prev)) + '</small></h3>' +
         '<div class="tiles">' +
         '<div class="tile"><span>候选</span><b class="num">' + esc(pp.n_cands == null ? '—' : pp.n_cands) + ' 只</b></div>' +
         '<div class="tile"><span>大盘 z</span><b class="num">' + num(pp.z, 2) + '</b></div>' +
@@ -2655,6 +2956,9 @@ return html;
     return returnsSort==='year'?(row.annual||{})[year]:row[returnsSort];
   }
   function commonOverview(s) {
+    return '<section class="card p2-focus"><h2>P2 与 G4 专项回放</h2><p>两组分别与原版对比，区间和资金口径不同。</p><div class="p2-links"><a href="#P2">P2 对 P1</a><a href="#G4">G4 对 G1</a></div></section>'+sameWindow(s);
+  }
+  function sameWindow(s) {
     var c = s.site_comparison;
     if (!c) return '<section class="card"><p>联网刷新后可查看全站同窗回测。</p></section>';
     var rows = researchRows(s);
@@ -2791,12 +3095,14 @@ return html;
         '</ul><div class="btn-row">' + portfolioLinks(s,def.related || []) + ' <a class="btn" href="#live">查看实盘回执</a></div></section>';
     }
     var years=Object.keys(test.rows[0].yearly).sort();
-    if (id==='P1') rules+='<section class="card"><h2>现行规则与实盘表现</h2><p>包含 2% 资金余量、委托冻结及真实成交滑点的回放尚未发布。上线后的组合独立收益序列待积累。</p><a href="#live">查看账户实际净值</a></section>';
+    if (id==='P1' || id==='G1') rules+='<p class="p2-links"><a href="#'+(id==='P1'?'P2':'G4')+'">查看新版 '+(id==='P1'?'P2':'G4')+' 的配对回放</a></p>';
+    if (id==='P1') rules+='<section class="card"><h2>P1 历史模拟与账户表现</h2><p>包含 2% 资金余量、委托冻结及真实成交滑点的回放尚未发布。上线后的组合独立收益序列待积累。</p><a href="#live">查看账户实际净值</a></section>';
     return formulaCard(s,id)+rules+'<section class="card" data-registered-study><h2>专项回测 · '+esc(test.model)+'</h2><p>'+esc(test.first)+' 至 '+esc(test.last)+' · 本金 '+money(test.capital)+' 元 · '+esc(test.fee)+'</p><div class="scroll"><table class="tbl"><thead><tr><th>方案</th><th>扣费年化</th><th>最大回撤</th><th>Calmar</th></tr></thead><tbody>'+test.rows.map(function(r){
       return '<tr><td>'+esc(r.label)+'</td><td>'+pct(r.cagr,2)+'</td><td>'+pct(r.mdd,2)+'</td><td>'+esc(r.calmar.toFixed(2))+'</td></tr>';
     }).join('')+'</tbody></table></div><p>'+esc(test.note)+'</p><details><summary>逐年收益</summary><div class="scroll"><table class="tbl"><thead><tr><th>期间</th>'+test.rows.map(function(r){return '<th>'+esc(r.label)+'</th>';}).join('')+'</tr></thead><tbody>'+years.map(function(y){return '<tr><td>'+esc(y)+(y===test.last.slice(0,4)?' 至 '+esc(test.last.slice(5)):'')+'</td>'+test.rows.map(function(r){return '<td>'+pct(r.yearly[y],2)+'</td>';}).join('')+'</tr>';}).join('')+'</tbody></table></div></details><p class="small muted">来源：'+esc(test.source)+'</p></section>'+annualComparison(s,id,true);
   }
   function viewDetail(s, id) {
+    if (id==='P2' || id==='G4') return p2Detail(s,id);
     var def=catalogRecords(s)[id];
     if(def && def.study)return registeredStudy(s,id,def);
     if (id==='f-catalog') return conditionGuide(s);
@@ -2855,7 +3161,7 @@ return html;
     var id;try{id=decodeURIComponent(pendingResearchLink.slice(1));}catch(e){id='';}
     pendingResearchLink='';
     if(id==='live'||['tab-today','tab-holdings','tab-market'].includes(id)){
-      state.tab=id==='live'?'live':id.slice(4);state.detail=null;return;
+      state.tab=id==='live'?'live':id.slice(4);state.detail=null;if(watchingLive())liveTrade.loaded=false;return;
     }
     if(id==='returns'||id==='strategies'){
       state.tab='strategies';state.detail=null;strategyView=id==='returns'?'returns':'family';return;
@@ -2893,7 +3199,7 @@ return html;
     if (OLD_TAB[state.tab]) state.tab = OLD_TAB[state.tab];
     if (!TABS.some(function (t) { return t[0] === state.tab; })) state.tab = 'today';
     var inDetail = state.tab === 'strategies' && !!state.detail;
-    var needsHistory=s.history_iv && (state.stock || (inDetail && !['P1','G1','f-catalog'].includes(state.detail)));
+    var needsHistory=s.history_iv && (state.stock || (inDetail && !['P1','G1','P2','G4','f-catalog'].includes(state.detail)));
     if(needsHistory) loadHistory(s);
     var historyMessage=historyFailure===s ? '<p>历史数据暂时无法读取。</p><button class="btn" data-retry-history>重试历史数据</button>' : '<p>正在读取历史数据…</p>';
     if(needsHistory && state.stock) historyMessage+='<button class="btn" data-close-history>返回</button>';
@@ -2902,9 +3208,10 @@ return html;
     inDetail = state.tab === 'strategies' && !!state.detail;          // viewDetail 遇到不认识的会退回列表
     var fr = freshness(s).filter(function (b) { return b.k !== 'ok' || state.tab === 'holdings'; })     // 「今天」的抬头已经写了日期，绿色那条不重复
       .map(function (b) { return '<div class="banner ' + b.k + '">' + b.t + '</div>'; }).join('');
+    if(watchingLive())fr=state.offline?'<div class="banner warn">研究快照来自离线缓存。实盘状态单独联网核实。</div>':'';
     var head = inDetail ?
       '<header class="top detail"><button class="btn back" data-back="1" aria-label="回到策略列表">‹ 策略</button><h1>' + esc(detailTitle(s, state.detail)) + '</h1><button class="btn" id="refresh">刷新</button></header>' :
-      '<header class="top"><div><h1>' + esc(({ today: '牛牛策略', live: '实盘', strategies: '策略', holdings: '持仓', market: '市场' })[state.tab]) + '</h1><div class="sub">快照 ' + esc(dt(s.generated_at)) + '，只提醒不下单</div></div><button class="btn" id="refresh">刷新</button></header>';
+      '<header class="top"><div><h1>' + esc(({ today: '牛牛策略', live: '实盘', strategies: '策略', holdings: '持仓', market: '市场' })[state.tab]) + '</h1><div class="sub">研究快照 ' + esc(dt(s.generated_at)) + ' · 只读</div></div><button class="btn" id="refresh">刷新</button></header>';
     if(s.f_catalog && (!inDetail || state.detail!=='f-catalog')) head=head.replace('<button class="btn" id="refresh">','<button class="btn" data-open="f-catalog">查代号</button><button class="btn" id="refresh">');
     app.innerHTML = head +
       '<main class="tab-' + esc(state.tab) + '">' + (inDetail && state.detail === 'guide' ? '' : fr) + body + '</main>' + (needsHistory?'':stockSheet(s)) +
@@ -3086,7 +3393,8 @@ return html;
       if(event.target.closest('[data-close-history]')){state.stock=null;render();return;}
       if(event.target.closest('[data-retry-history]')){historyFailure=null;render();return;}
       var mode=event.target.closest('[data-home-mode]');
-      if(mode){todayMode=mode.dataset.homeMode;render();return;}
+      if(mode){todayMode=mode.dataset.homeMode;if(watchingLive())liveTrade.loaded=false;render();return;}
+      if(event.target.closest('[data-retry-study]')){webStudy={};render();return;}
       if (event.target.closest('#live-refresh')) fetchLiveTrade().then(updateLiveRegion);
     });
     app.addEventListener('keydown',function(event){
@@ -3177,13 +3485,14 @@ return html;
   // 实盘页轮询：回补篮子比值需要近实时（15 秒；页面不可见时不请求）
   setInterval(function () {
     if (document.hidden) return;
-    if (!['live','today'].includes(state.tab)) return;
+    if (!watchingLive()) return;
     if (!liveTrade.loaded || liveTrade.pending) return;
     fetchLiveTrade().then(updateLiveRegion);
   }, 15000);
 
   document.addEventListener('visibilitychange', function () {
     if (!document.hidden && state.phase === 'ready' && Date.now() - state.loadedAt > 10 * 60 * 1000) refreshPage();
+    else if (!document.hidden && watchingLive() && !liveTrade.pending) fetchLiveTrade().then(updateLiveRegion);
   });
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(function () { /* 没有也能用，只是没有离线外壳 */ });
   load();
