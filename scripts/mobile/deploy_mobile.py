@@ -110,6 +110,7 @@ def sh(host: str, command: str, *, data: bytes | None = None, check: bool = True
 
 def upload_site(host: str, root: str) -> int:
     names = ('index.html', 'app.js', 'style.css', 'sw.js', 'manifest.webmanifest',
+             'journal.html', 'journal.js', 'journal.css',
              'icon-180.png', 'icon-192.png', 'icon-512.png')
     files = [SITE_SRC / name for name in names]
     for path in files:

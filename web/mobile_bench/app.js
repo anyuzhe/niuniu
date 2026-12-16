@@ -3213,6 +3213,9 @@ return html;
       '<header class="top detail"><button class="btn back" data-back="1" aria-label="回到策略列表">‹ 策略</button><h1>' + esc(detailTitle(s, state.detail)) + '</h1><button class="btn" id="refresh">刷新</button></header>' :
       '<header class="top"><div><h1>' + esc(({ today: '牛牛策略', live: '实盘', strategies: '策略', holdings: '持仓', market: '市场' })[state.tab]) + '</h1><div class="sub">研究快照 ' + esc(dt(s.generated_at)) + ' · 只读</div></div><button class="btn" id="refresh">刷新</button></header>';
     if(s.f_catalog && (!inDetail || state.detail!=='f-catalog')) head=head.replace('<button class="btn" id="refresh">','<button class="btn" data-open="f-catalog">查代号</button><button class="btn" id="refresh">');
+    if (!inDetail && (state.tab === 'today' || state.tab === 'strategies')) {
+      body = '<a class="journal-link" href="journal.html"><b>研究日志</b><span>查策略、试验与回测详情　›</span></a>' + body;
+    }
     app.innerHTML = head +
       '<main class="tab-' + esc(state.tab) + '">' + (inDetail && state.detail === 'guide' ? '' : fr) + body + '</main>' + (needsHistory?'':stockSheet(s)) +
       '<nav class="tabs" aria-label="页面">' + TABS.map(function (t) {

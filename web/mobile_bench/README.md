@@ -56,3 +56,17 @@ cat artifacts/_home/mobile_passphrase
 策略目录支持 #P2 与 #G4。专项汇总只从已授权的 GET /api/trade/status?view=p2_study 读取。汇总文件位于服务端交易目录，禁止放入站点静态目录、快照或离线缓存。实盘状态与历史回放分别处理故障。P2 截至 2026-11-06 的回放不含后来加入的五日过滤，G4 独立回放截至 2026-12-08。
 
 在装有 Playwright 和 Chromium 的隔离环境运行 python scripts/mobile/check_p2_web.py。此脚本只使用模拟账户，拦截所有网络请求，不连接站点或券商。
+
+## v102 研究日志
+
+「今天」和「策略」目录可打开 journal.html，链接可用 #d4_signal_1217 直接定位。日志按研究归档组织，正文后附方法、子试验、补核和来源版本。归档日期为报告最近一次提交的北京时间，历史补录可按原研究日期标记。按正文搜索也能查到同一批次中的其他编号。没有归档的聊天记录不会自动变成报告。
+
+后续每轮把问题、基准及样本、可执行规则、数据时点、手续费与容量、比较表、失败方案、局限和编号决定写进研究仓 research/方向_日期/report.md。方法用 method.md，复核附在同一目录中。提交后在项目根运行下列命令，加载研究仓 HEAD，拒绝未知目录、明文密钥和测试文件发布。仅构建时去掉 --publish。发布只调用现有加密工具和单文件校验上传，不发布首页、行情或交易数据。
+
+```sh
+.venv/bin/python scripts/mobile/build_journal.py /opt/automation artifacts/_home/journal.json --publish
+```
+
+前端静态发布清单另含 journal.html、journal.css、journal.js。正式 journal.json 必须由本机的站点口令生成。服务端只存密文，页面禁止执行报告中的 HTML 和外链，不发起交易请求。此日志需要联网，故障时不会用模拟数据或过期内容填充。没有增加开机任务、交易服务依赖或自动推送任务。
+
+测试用 --test 只在私有临时目录生成 journal.test.json，口令公开，仅用于隔离验证。将三个页面文件和测试密文复制至测试目录，测试密文在该目录改名 journal.json。设置 CHROME 为 headless Chromium 路径后运行 node scripts/mobile/check_journal.cjs 测试目录。脚本仅在本机回环临时端口提供测试页面，检查响应式布局、全目录阅读、解锁和筛选。测试密文不得发布或提交。
