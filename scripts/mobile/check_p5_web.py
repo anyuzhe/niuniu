@@ -1,0 +1,203 @@
+"""Headless checks using synthetic balances and build_p5.py --test. Block all external traffic."""
+import argparse
+from base64 import b64encode
+from datetime import datetime, timezone, timedelta
+from hashlib import pbkdf2_hmac
+import json
+import os
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from playwright.sync_api import sync_playwright
+
+WEB = Path(__file__).resolve().parents[2] / 'web/mobile_bench'
+TEST_KEY = 'isolated-fixture'
+ORIGIN = 'https://example.invalid/'
+NOW = datetime.now(timezone(timedelta(hours=8)))
+DAY = NOW.date().isoformat()
+
+
+def home():
+    data = dict(format='niuniu-mobile-snapshot-v1', data_date=DAY,
+                plan_day=(NOW.date()+timedelta(days=1)).isoformat(), generated_at=NOW.isoformat(),
+                live_status_access='mock', history_iv='mock', f_catalog=dict(strategies={}, conditions=[]))
+    fmt = 'niuniu-mobile-envelope-v1'
+    salt, iv = os.urandom(16), os.urandom(12)
+    key = pbkdf2_hmac('sha256', TEST_KEY.encode(), salt, 5000, 32)
+    cipher = AESGCM(key).encrypt(iv, json.dumps(data).encode(), fmt.encode())
+    return dict(format=fmt, salt=b64encode(salt).decode(), iv=b64encode(iv).decode(),
+                ct=b64encode(cipher).decode(), iterations=5000)
+
+
+def fixture():
+    bond = dict(strategy='g4', day=DAY, status='waiting', qty=0)
+    return dict(running=True, mode='live', step='等待盘中信号', last_run=NOW.isoformat(),
+                heartbeat_age_seconds=2, position=None, pending=None,
+                f5=dict(day=DAY, no_trade_reason='大盘处于平稳段，今天不买入', prep=dict(calm=True, n_cands=49, day=DAY)),
+                web_p2=dict(day=DAY, trading=True, preparation=dict(state='published', paired=386, total=390)),
+                denominator_receipts=[dict(day=DAY, expected=49, verified=49)],
+                detail=dict(portfolio='p4', strategy='f7-7', pick_rule='f5-4', bond_strategy='g4', bond_flatten='14:45',
+                            p4=dict(profile='r15-book-v1'), g4=bond, g1=bond, positions=[],
+                            d4=dict(note='P5 原 D4 闸门关闭', gate_open=None, positions=[]),
+                            funds=dict(available_cash=267890.1, market_value=0, repo_locked=40000,
+                                       total_assets=307890.1, snapshot_age=4),
+                            equity=dict(last=307890.1, day=DAY, pnl=124.10, pct=0.04),
+                            plan=dict(rows=[dict(at='09:30', label='D4 买入篮子', state='done', note='篮子缺失')])))
+
+
+def run(browser, args, width, height, theme):
+    state = fixture()
+    ctx = browser.new_context(viewport=dict(width=width, height=height), service_workers='block',
+                              timezone_id='America/New_York', color_scheme=theme)
+    page = ctx.new_page()
+    page.set_default_timeout(4500)
+    errors, failed = [], set()
+    page.on('pageerror', lambda e: errors.append(str(e)[:160]))
+    snap = home()
+
+    def route(r):
+        u = urlsplit(r.request.url)
+        if u.hostname != 'example.invalid' or r.request.method != 'GET':
+            errors.append('unexpected request')
+            return r.abort()
+        if u.path in failed:
+            return r.fulfill(status=503, body='unavailable')
+        if u.path == '/api/trade/status' and not u.query:
+            assert 'authorization' in r.request.headers
+            return r.fulfill(json=state)
+        if u.path == '/home.json':
+            return r.fulfill(json=snap)
+        if u.path == '/p5-study.json':
+            assert 'authorization' not in r.request.headers
+            return r.fulfill(path=args.study)
+        if u.path in ['/', '/app.js', '/style.css', '/index.html', '/manifest.webmanifest',
+                      '/icon-180.png', '/icon-192.png', '/icon-512.png']:
+            return r.fulfill(path=WEB / (u.path[1:] or 'index.html'))
+        errors.append('unexpected path ' + u.path)
+        return r.abort()
+
+    page.route('**/*', route)
+    page.add_init_script("localStorage.setItem('niuniu_mobile_pass','isolated-fixture')")
+    loc = page.locator
+
+    def verify(selector):
+        loc(selector).first.wait_for()
+        assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'), (width, selector)
+        assert not errors, errors
+
+    def text(selector):
+        return loc(selector).first.inner_text()
+
+    def view(name):
+        if args.screens:
+            page.screenshot(path=args.screens / (name + str(width) + '.png'))
+
+    try:
+        page.goto(ORIGIN+'#live')
+        verify('[data-portfolio="P5"]')
+        assert loc('.pv-leg').count() == 3 and loc('.pv-cash').count() == 1
+        for part in ['307,890.10', '+124.10', '+0.04%', '267,890.10', '40,000.00', '49/49', '平稳段', '不新增']:
+            assert part in text('.pv-board'), part
+        assert '篮子缺失' not in text('main') and '已跳过' in text('.p2-agenda')
+        assert not loc('[data-unassigned]').count()
+        view('live')
+        loc('.pv-board a[href="#P5"]').click()
+        verify('[data-p5-result]')
+        assert loc('.pv-years tbody tr').count() == 7
+        for part in ['1692.91%', '2338.57%', '34.73%', '21.11%', '+36.01%', '-13.62', '731.57', '2026-11-06']:
+            assert part in text('main'), part
+        view('study')
+        loc('.pv-rules summary').click()
+        assert '三分之一' in text('.pv-rules') and loc('.pv-rules li').count() == 6
+        loc('#p5-span').select_option('continuous')
+        assert '+25.38%' in text('main') and '+0.05' in text('.pv-change')
+        assert loc('.pv-rules').get_attribute('open') is not None
+        loc('#p5-span').select_option('since24')
+        loc('#p5-fee').select_option('30')
+        assert '+36.47%' in text('main')
+        for n in range(20, 51, 5):
+            loc('#p5-money').select_option(str(n))
+            assert '重新投入 '+str(n)+' 万元' in text('main')
+        verify('.pv-years')
+        loc('.pv-study a[href="#live"]').first.click()
+        verify('[data-portfolio="P5"]')
+        d = state['detail']
+        state['position'] = dict(code='sz.000001', quantity=100)
+        d['d4'].update(positions=[dict(code='600000', quantity=200, cost=10)], note='P5 今日新增上限33.33%')
+        d['g4'].update(status='open', code='110001', qty=10)
+        d['positions'] = [dict(code='000001', quantity=100, market_value=1290),
+                          dict(code='600000', quantity=200, market_value=2180),
+                          dict(code='110001', quantity=10, market_value=1032.6)]
+        d['funds']['market_value'] = 4502.6
+        d['funds']['available_cash'] -= 4502.6
+        page.reload()
+        verify('[data-leg="G4"]')
+        assert loc('[data-unassigned]').count() == 0
+        for name, value in [('F5-4', '1,290.00'), ('D4', '2,180.00'), ('G4', '1,032.60')]:
+            assert value in text('[data-leg="'+name+'"]'), name
+        assert '33.33%' in text('[data-leg="D4"]')
+        assert '篮子缺失' in text('.p2-agenda')
+        d['positions'][1]['quantity'] = 201
+        d['funds']['snapshot_age'] = 60
+        d['g4'].update(status='pending', cancel_requested=True)
+        page.reload()
+        verify('[data-unassigned]')
+        assert '2,180.00' in text('[data-unassigned]') and '待核对' in text('[data-leg="D4"]')
+        assert '撤单待确认' in text('.pv-board') and '快照待更新' in text('.pv-board')
+        state['position']['code'] = '600000'
+        d['positions'][1]['quantity'] = 200
+        d['d4']['note'] = 'P5 暂停新增：<img src=x>'
+        page.reload()
+        verify('[data-unassigned]')
+        assert '待核对' in text('[data-leg="F5-4"]') and not loc('.pv-board img').count()
+        assert '篮子缺失' not in text('.p2-agenda') and '待核对' in text('.p2-agenda')
+        d['d4']['note'] = '原 D4 闸门关闭'
+        del d['positions']
+        del d['funds']['available_cash']
+        page.reload()
+        verify('[data-portfolio="P4"]')
+        assert '—' in text('.pv-cash') and '待核对' in text('[data-leg="G4"]')
+        assert not loc('[data-portfolio="P5"]').count()
+        failed.add('/api/trade/status')
+        page.reload()
+        verify('#live-refresh')
+        assert not loc('.pv-cash').count()
+        failed.clear()
+        loc('#live-refresh').click()
+        verify('[data-portfolio="P4"]')
+        failed.add('/p5-study.json')
+        page.goto(ORIGIN+'#P5')
+        verify('[data-retry-p5]')
+        failed.clear()
+        loc('[data-retry-p5]').click()
+        verify('[data-p5-result]')
+        page.goto(ORIGIN+'#strategies')
+        verify('#strategy-query')
+        loc('#strategy-query').fill('P5')
+        verify('main [data-open="P5"]')
+        loc('main [data-open="P5"]').first.click()
+        verify('[data-p5-result]')
+        page.goto(ORIGIN+'#returns')
+        verify('main a[href="#P5"]')
+        print('PASS', width, height, theme)
+    except Exception:
+        print('Fixture failure', width, page.url, errors, text('body')[:450])
+        raise
+    finally:
+        ctx.close()
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser()
+    parser.add_argument('study', type=Path)
+    parser.add_argument('--screens', type=Path)
+    args = parser.parse_args()
+    assert args.study.name == 'p5-study.test.json'
+    with sync_playwright() as driver:
+        browser = driver.chromium.launch(executable_path=os.environ.get('CHROME_BIN'), headless=True)
+        try:
+            for size in [(390, 844, 'light'), (320, 640, 'dark'), (768, 960, 'dark'), (1440, 900, 'light')]:
+                run(browser, args, *size)
+        finally:
+            browser.close()

@@ -1,6 +1,6 @@
 /* 牛牛策略（手机只读版）：离线外壳。页面文件先缓存，断网时显示上次快照。
    data.json 网络优先，失败时回退缓存；命中缓存时响应头带 x-sw-cache: true，页面据此显示离线提示。 */
-const CACHE = 'niuniu-bench-journal-v102';
+const CACHE = 'niuniu-bench-p5-v103';
 const SNAPSHOT_CACHE = 'niuniu-bench-encrypted-data';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icon-192.png'];
 
@@ -32,8 +32,8 @@ self.addEventListener('fetch', (e) => {
   const pathname = url.pathname.slice(scope.length) || './';
 
   // Only the encrypted snapshot and the known app shell may be stored offline.
-  if (!SHELL.includes(pathname) && !['home.json','research.json','data.json'].includes(pathname)) return;
-  if (['home.json','research.json','data.json'].includes(pathname)) {
+  if (!SHELL.includes(pathname) && !['home.json','research.json','data.json','p5-study.json'].includes(pathname)) return;
+  if (['home.json','research.json','data.json','p5-study.json'].includes(pathname)) {
     // 加密快照：网络优先，失败回退缓存；命中缓存时标记头部，页面据此提示离线
     e.respondWith(
       fetch(req, { cache: 'no-store' })
