@@ -68,6 +68,9 @@ def run(browser, args, width, height, theme):
             return r.fulfill(json=state)
         if u.path == '/home.json':
             return r.fulfill(json=snap)
+        if u.path == '/p6-study.json' and args.p6:
+            assert 'authorization' not in r.request.headers
+            return r.fulfill(path=args.p6)
         if u.path == '/p5-study.json':
             assert 'authorization' not in r.request.headers
             return r.fulfill(path=args.study)
@@ -101,6 +104,9 @@ def run(browser, args, width, height, theme):
             assert part in text('.pv-board'), part
         assert '篮子缺失' not in text('main') and '已跳过' in text('.p2-agenda')
         assert not loc('[data-unassigned]').count()
+        if args.p6:
+            assert '未接管账户' in text('[data-p6-standby]')
+            assert not loc('[data-portfolio="P6"]').count()
         view('live')
         loc('.pv-board a[href="#P5"]').click()
         verify('[data-p5-result]')
@@ -180,6 +186,39 @@ def run(browser, args, width, height, theme):
         verify('[data-p5-result]')
         page.goto(ORIGIN+'#returns')
         verify('main a[href="#P5"]')
+        if args.p6:
+            failed.add('/p6-study.json')
+            loc('main a[href="#P6"]').first.click()
+            verify('[data-retry-p6]')
+            failed.clear()
+            loc('[data-retry-p6]').click()
+            verify('[data-p6-result]')
+            assert all(k in text('main') for k in ('722.97', '819.26', '20.20%', '-1.90', '+13.32%', '96.29', '10.11'))
+            assert '1 / 3' in text('[data-p6-impact]') and '14 / 37' in text('[data-p6-impact]')
+            assert loc('.pv-years tbody tr').count() == 7
+            loc('.pv-rules summary').click()
+            assert loc('.pv-rules li').count() == 6 and '09:30:03' in text('.pv-rules')
+            loc('#p6-mode').select_option('tight')
+            assert '712.72' in text('[data-p6-result]') and '54.38' in text('main')
+            loc('#p6-money').select_option('35')
+            assert loc('#p6-mode').input_value()=='normal'
+            for v in ['RD','R','D','G','RG','DG','RDG']:
+                loc('#p6-variant').select_option(v)
+                verify('[data-p6-impact]')
+            for n in range(20,51,5):
+                loc('#p6-money').select_option(str(n))
+                assert '重新投入 '+str(n)+' 万元' in text('main')
+            loc('#p6-money').select_option('30')
+            loc('#p6-span').select_option('continuous')
+            assert '4,493.35' in text('[data-p6-result]')
+            page.goto(ORIGIN+'#strategies')
+            verify('#strategy-query')
+            loc('#strategy-query').fill('P6')
+            loc('main [data-open="P6"]').first.click()
+            verify('[data-p6-result]')
+            page.goto(ORIGIN+'#live')
+            verify('[data-portfolio="P4"]')
+            assert not loc('[data-portfolio="P6"]').count()
         print('PASS', width, height, theme)
     except Exception:
         print('Fixture failure', width, page.url, errors, text('body')[:450])
@@ -192,7 +231,9 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser()
     parser.add_argument('study', type=Path)
     parser.add_argument('--screens', type=Path)
+    parser.add_argument('--p6', type=Path)
     args = parser.parse_args()
+    assert not args.p6 or args.p6.name == 'p6-study.test.json'
     assert args.study.name == 'p5-study.test.json'
     with sync_playwright() as driver:
         browser = driver.chromium.launch(executable_path=os.environ.get('CHROME_BIN'), headless=True)
