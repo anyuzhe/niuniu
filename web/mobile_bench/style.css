@@ -474,6 +474,11 @@ section.card.pv-board{background:none;border:none;padding:0}
 .pv-leg svg{width:34px;height:34px;flex:none;padding:7px;border-radius:10px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;background:var(--p2-wash);color:var(--p2-link)}
 .pv-leg[data-leg="D4"] svg{background:#efeafa;color:#6447aa}
 .pv-leg[data-leg="G4"] svg{background:#ddf5f3;color:#126860}
+.pv-leg[data-leg="G5"] svg{background:#ffefce;color:#915410}
+@media(min-width:740px){
+  .pv-board[data-portfolio="P6 B"] .pv-legs{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+[data-g5-checks] .p2-values dd{overflow-wrap:anywhere}
 .pv-status{font-weight:650;font-size:16px;margin-bottom:3px}
 .pv-warn{color:var(--warn)}
 .pv-leg p{margin:0 0 4px;line-height:1.5}

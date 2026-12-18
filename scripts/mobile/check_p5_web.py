@@ -219,6 +219,74 @@ def run(browser, args, width, height, theme):
             page.goto(ORIGIN+'#live')
             verify('[data-portfolio="P4"]')
             assert not loc('[data-portfolio="P6"]').count()
+            state.clear()
+            state.update(fixture())
+            d = state['detail']
+            d['p4']['active'] = ['R15', 'R17']
+            b = d['p6'] = d['g5'] = dict(
+                profile='p6-b-r17-d4r4-g5bdf-v1', validation='preorder-v1', feed_clock='exchange-s',
+                main_exit='R17', d4_exit='D4-R4', day=DAY, status='missed_or_incomplete',
+                account_verified=True, held=False, pending=False, quantity=0, debit='0',
+                feed='unverified', rank='unverified', history='unverified')
+            x = state['web_p2']['g5_ledger'] = dict(day=DAY, state='matched', quantity=0, pending=False)
+
+            def check5():
+                page.reload()
+                verify('[data-portfolio="P6 B"]')
+                verify('[data-g5-checks]')
+                assert loc('.pv-leg').count() == 4 and loc('.pv-cash').count() == 1
+                assert not loc('[data-p6-standby]').count()
+                assert 'R17' in text('[data-leg="F5-4"]') and 'R4' in text('[data-leg="D4"]')
+                assert '篮子缺失' not in text('.p2-agenda') and 'G5 预算' in text('.p2-agenda')
+                assert loc('.pv-board a[href="#P6"]').count() == 1
+                return text('[data-leg="G5"]'), text('[data-g5-checks]')
+
+            card, proof = check5()
+            assert '已跳过' in card and '空仓' in card and '今天不补买' in proof
+            assert '未核验' in proof and '无在途委托' in proof
+            assert '实盘运行中' in text('.p2-title')
+            view('p6live')
+            b.update(status='reserved', feed='verified', history='verified', rank='confirmed', first='600001')
+            x.update(code='600001', bought=DAY, ceiling='50000', debit='0')
+            card, proof = check5()
+            assert '已核定预算' in card and '空仓' in card and '50,000.00' in proof and '未确认' in proof
+            b.update(held=True, quantity=300, debit='3005', status='holding', preorder='verified')
+            x.update(quantity=300, debit='3005', terminal='cancelled', last_fill=300)
+            d['positions']=[dict(code='600001', quantity=300, market_value=3150)]
+            d['funds']['market_value']=3150
+            card, proof = check5()
+            assert '300 股' in card and '3,150.00' in card and '3,005.00' in proof
+            assert '已通过上次复核' in proof and '已撤单' in proof and not loc('[data-unassigned]').count()
+            b.update(status='cancel_wait', pending=True)
+            x.update(bought='2026-12-11', side='sell', pending=True, acknowledged=True, cancel=True, requested=200)
+            card, proof = check5()
+            assert '撤单待确认' in card and '卖出 200 股' in proof and '核定预算上限' not in proof
+            assert '在途' in text('[data-g5-pending]') or '保留' in text('[data-g5-pending]')
+            assert '委托待核对' in text('.p2-title') and 'G5 隔夜退出' in text('.p2-agenda')
+            x.update(acknowledged=False, cancel=False)
+            assert '回执待确认' in check5()[0]
+            state['position']=dict(code='600001', quantity=300)
+            assert '待核对' in check5()[0] and loc('[data-unassigned]').count()==1
+            state['position']=None
+            d['positions'][0]['quantity']=200
+            assert '待核对' in check5()[0] and '3,150.00' in text('[data-unassigned]')
+            assert 'G5 待核对' in text('.p2-title')
+            state['heartbeat_age_seconds']=310
+            card, proof = check5()
+            assert '上次回报' in card and '已通过上次复核' not in proof and '心跳待确认' in text('.p2-title')
+            state['heartbeat_age_seconds']=2
+            x.update(state='review', code='<img src=x>')
+            card, proof = check5()
+            assert '账本待核对' in card and 'G5 待核对' in text('.p2-title')
+            assert not loc('[data-g5-checks] img').count()
+            b['day']='2026-12-11'
+            assert '上次回报' in check5()[0]
+            b.update(day=DAY, account_verified=False)
+            assert '账本待核对' in check5()[0]
+            b['profile']='unknown'
+            page.reload()
+            verify('[data-portfolio="P5"]')
+            assert not loc('[data-leg="G5"]').count() and '组合版本待核对' in text('.p2-title')
         print('PASS', width, height, theme)
     except Exception:
         print('Fixture failure', width, page.url, errors, text('body')[:450])
