@@ -1475,7 +1475,7 @@
   function mainVerdict(t) {
     var f=t.f5||{}, r=((t.detail||{}).f5_4||{}).repeat_top;
     if (f.day!==bjToday()) return '当日决策待回报';
-    if (r && r.day===f.day && r.blocked===true) return '重复最高板，跳过';
+    if (r && r.day===f.day && r.blocked===true) return r.rule_version==='nonlimit-repeat-v2'?'非一字重复居首，跳过':'旧版重复过滤，跳过';
     if (/盘前数据待补/.test(t.step||'') || (bjMin()<565 && /准备阶段异常|日线缺失|补拉失败/.test(f.no_trade_reason||''))) return '盘前数据待补';
     if (f.no_trade_reason) return f.prep && f.prep.calm?'平稳段，跳过':'主仓跳过';
     if(t.pending) return '委托待核对';
@@ -1567,6 +1567,8 @@
     var f=t.f5 || {}, day=f.day, w=datedPanel(t), r=((t.detail || {}).f5_4 || {}).repeat_top;
     if (w.trading===false) return '';
     if (!r || r.day!==day || day!==bjToday()) r=null;
+    var current=r && r.rule_version==='nonlimit-repeat-v2';
+    function atOpen(v) { return v===true?'开盘涨停':v===false?'开盘未涨停':'开盘待核'; }
     var recent=(r && r.history) || w.top5 || [];
     var rows=Array.isArray(recent)?recent.filter(function(x){return x && x.day<day;}).slice(-5):[];
     var heading=r ? (r.blocked===true?'命中，跳过且不递补':r.blocked===false?'未命中本项过滤':'结论待回报') :
@@ -1574,15 +1576,20 @@
     var html='<section class="card p2-focus" data-repeat-top><h2>F5-4 近五日第一名</h2>'+
       '<p class="p2-result'+(r && r.blocked?' caution':'')+'">'+esc(heading)+'</p>';
     if(r){
-      html+=sectionValues([['本次第一名',r.code||'—'],['第一名 / 市场最高',num(r.streak_y,0)+' 板 / '+num(r.market_max,0)+' 板'],
-        ['曾居首日',Array.isArray(r.matches)?r.matches.map(md).join('、')||'无':'未回报']]);
+      var dates=Array.isArray(r.matches)?r.matches.map(md).join('、')||'无':'未回报';
+      html+=sectionValues([['本次第一名',r.code||'—'],['开盘状态',atOpen(r.open_lim)],
+        [current?'曾非一字居首':'旧版重复日期',dates]]);
+      if(current && r.open_lim===true)html+=plainHint('第一名开盘涨停，本项放行。是否改选同分第二名由 F5-2 判断。');
     }else if(w.gate)html+=plainHint('盘前门控资料覆盖 '+w.gate.count+' 只 · '+(w.gate.phase||'阶段待核对')+'。实际候选数量以主仓准备结果为准。');
     if(rows.length)html+='<ol class="p2-history">'+rows.map(function(x){
-      var matched=r && Array.isArray(r.matches) && r.matches.includes(x.day);
-      return '<li'+(matched?' class="match"':'')+'><span>'+esc(md(x.day))+'</span><b>'+esc(x.code||'缺记录')+'</b>'+(matched?'<small>重复</small>':'')+'</li>';
+      var matched=current && x.open_lim===false && Array.isArray(r.matches) && r.matches.includes(x.day);
+      var status=!x.code?'':x.open_lim===true?'涨停开':x.open_lim===false?'非一字':'未知';
+      return '<li'+(matched?' class="match"':'')+'><span>'+esc(md(x.day))+'</span><b>'+esc(x.code||'缺记录')+'</b><small>'+status+'</small></li>';
     }).join('')+'</ol>';
     if(rows.length!==5 || rows.some(function(x){return !x.code;}))html+=plainHint('五日记录有空缺，不使用更早的排名填补。');
-    return html+plainHint('近五个交易日重复居首，且并列或独占市场最高板并达到 4 板，主仓当天跳过。这里记录的是第一名，与实际成交可能不同。')+'</section>';
+    var rule=r && !current?'这条回执沿用旧版规则，按当日已保存的结果展示。':
+      '近五个交易日内，同一只股票曾排第一且开盘未涨停，今天再次满足这两个条件，主仓跳过且不递补。开盘状态未知不计入。排名不代表成交。';
+    return html+plainHint(rule)+'</section>';
   }
   function addBondSchedule(rows,t) {
     var w=datedPanel(t), g=currentBond(t), same=sameReceipt(t,g), d=t.detail||{};

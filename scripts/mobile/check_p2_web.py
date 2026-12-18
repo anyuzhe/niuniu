@@ -1,5 +1,6 @@
 """在本机模拟页面与只读回执，不访问账户、券商、线上页面或真实用户数据。"""
 import json
+import os
 import sys
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -91,6 +92,24 @@ def run(browser,width,height,theme,large=False):
             assert label in body,label
         assert 'G1 闲置' not in body and '14:30' not in body and '买入清单已是旧的' not in body
         assert p.locator('[data-g4] script').count()==0
+        panel=p.locator('[data-repeat-top]').first
+        assert '旧版规则' in panel.inner_text()
+        now_gate=dict(gate,rule_version='nonlimit-repeat-v2',open_lim=False,streak_y=2,market_max=6,
+                      history=[dict(day='2026-12-09',code='000001',open_lim=True),
+                               dict(day='2026-12-10',code='000001'),dict(day=past,code='000001',open_lim=False)])
+        def show_gate(r):
+            update(dict(state,detail=dict(state['detail'],f5_4=dict(repeat_top=r))))
+        show_gate(now_gate)
+        assert '非一字重复居首，跳过' in p.locator('main').inner_text()
+        assert '开盘未涨停' in panel.inner_text() and '最高板' not in panel.inner_text()
+        assert panel.locator('li.match').count()==1
+        assert panel.locator('li small').all_inner_texts()==['涨停开','未知','非一字']
+        fits()
+        show_gate(dict(now_gate,open_lim=True,blocked=False))
+        assert '同分第二名' in panel.inner_text() and '未命中' in panel.inner_text()
+        assert '非一字重复居首，跳过' not in p.locator('main').inner_text()
+        fits()
+        update(state)
         contract=p.locator('details[data-keep^="contract"]')
         contract.locator('summary').focus()
         p.keyboard.press('Enter')
@@ -157,7 +176,7 @@ def run(browser,width,height,theme,large=False):
         ctx.close()
 
 with sync_playwright() as w:
-    browser=w.chromium.launch(headless=True,args=['--no-sandbox'])
+    browser=w.chromium.launch(executable_path=os.environ.get('CHROME_BIN'),headless=True,args=['--no-sandbox'])
     try:
         for size in [(375,812,'light'),(320,640,'dark',True),(844,390,'light'),(1024,768,'dark'),(1440,900,'light')]:
             run(browser,*size)
