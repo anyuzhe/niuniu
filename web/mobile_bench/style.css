@@ -570,3 +570,32 @@ header.top:has(+main .pv-board) button,header.top:has(+main .pv-study) button{mi
 .g5-coverage summary{cursor:pointer;padding:5px 0;font-weight:600}
 .g5-coverage ul{list-style:none;margin:0;padding:0;max-height:16rem;overflow:auto}
 .g5-coverage li{display:grid;grid-template-columns:minmax(78px,.8fr) 1.5fr;gap:8px;padding:4px 0;overflow-wrap:anywhere}
+/* P7: only the verified receipt can label live controls. */
+@media(min-width:740px){
+  .pv-board[data-portfolio^="P7-"] .pv-legs,
+  .pv-board[data-portfolio="版本待核对"] .pv-legs:has([data-leg="G5"]){grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+.p7-scope ul{list-style:none;margin:6px 0 12px;padding:0;display:grid;gap:10px}
+.p7-scope li{border:1px solid var(--line);border-radius:12px;background:var(--card);padding:13px 14px}
+.p7-scope li strong{font-size:16px}
+.p7-scope li p{font-size:14px;line-height:1.65;margin:7px 0 0}
+.p7-scope li b,.p7-depth h3 span{display:inline-block;font-size:13px;font-weight:650;background:var(--p2-wash);color:var(--p2-link);border-radius:5px;padding:1px 6px;margin-right:7px}
+.p7-scope li .p7-off{color:var(--p2-muted);border:1px solid var(--p2-line);background:var(--card);padding:0 5px}
+.p7-depth{margin:12px 0 16px;padding:12px 14px;border:1px solid var(--p2-line);border-radius:12px}
+.p7-depth h3{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:15px;margin:0}
+.p7-depth h3 span{margin:0}
+.p7-results h3{font-size:16px;margin:18px 0 6px}
+.p7-years{table-layout:fixed}
+.p7-years th:first-child{width:22%}
+.p7-years td,.p7-years th{vertical-align:top;padding:10px 3px}
+.p7-years td:last-child{color:inherit;font-weight:inherit}
+.p7-years td b{display:block;font-weight:650}
+.p7-years small{line-height:1.55}
+.p7-years [data-p7-recent]{background:var(--p2-wash)}
+.p7-years [data-p7-recent] b{color:var(--p2-link)}
+@media(min-width:740px){.p7-scope ul{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:389px){
+  .p7-years td,.p7-years th{font-size:13px;padding-inline:1px}
+  .p7-years small{font-size:12px}
+  .p7-years th:first-child{width:20%}
+}

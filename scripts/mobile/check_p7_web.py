@@ -9,7 +9,7 @@ from playwright.sync_api import sync_playwright
 from check_p5_web import DAY, ORIGIN, TEST_KEY, WEB, fixture, home
 
 
-def receipt():
+def receipt(legacy=False):
     state = fixture()
     d = state['detail']
     d['p4']['active'] = ['R15', 'R17']
@@ -25,11 +25,17 @@ def receipt():
                            'G4-R1', 'G4-R2', 'G4-R3-price', 'G4-R4', 'G4-R5', 'G4-R6-late'],
                    fallback=['F5-4-R25', 'F5-4-R33', 'D4-R54/R55', 'G4-R3-flow', 'G4-R6-flow', 'G5-R1'],
                    account_verified=True, day=DAY)
+    if not legacy:
+        d['p7'].update(name='P7-RC2', profile='p7-rc2-five-guarded-v1', bond_data='five-level-v1',
+                       research_sha256='00a9f7cda4b62be896bb974e1d15070ab481e18ae9411bf155574e9cbd662b7c',
+                       fallback=['F5-4-R25', 'F5-4-R33', 'D4-R54/R55', 'G5-R1'],
+                       excluded=['G4-R3-flow', 'G4-R6-flow'])
+        d['p6']['p7_depth'] = dict(status='idle', count=0, running=False)
     return state
 
 
 def check(browser, folder, width, theme):
-    ctx = browser.new_context(viewport=dict(width=width, height=840), service_workers='block',
+    ctx = browser.new_context(viewport=dict(width=width, height=360 if width == 812 else 840), reduced_motion='reduce', service_workers='block',
                               timezone_id='America/New_York', color_scheme=theme)
     page = ctx.new_page()
     page.set_default_timeout(7000)
@@ -71,7 +77,12 @@ def check(browser, folder, width, theme):
 
     try:
         page.goto(ORIGIN+'#live')
-        verify('[data-portfolio="P7-RC1"]')
+        verify('[data-portfolio="P7-RC2"]')
+        verify('[data-p7-depth]')
+        assert '待采集' in loc('[data-p7-depth]').first.inner_text()
+        assert '4 组未启用' in loc('[data-p7-scope]').first.inner_text()
+        if width >= 740:
+            assert loc('.pv-leg').nth(2).bounding_box()['y'] == loc('.pv-leg').nth(3).bounding_box()['y']
         assert loc('.pv-leg').count() == 4 and loc('.pv-cash').count() == 1
         for leg, part in (('F5-4', 'R29'), ('D4', '22 日'), ('G4', '价格条件'), ('G5', '仅第一名')):
             assert part in loc(f'[data-leg="{leg}"]').first.inner_text()
@@ -79,7 +90,42 @@ def check(browser, folder, width, theme):
         loc('[data-keep="p7-scope"] summary').first.click()
         verify('[data-keep="p7-scope"] li')
         assert 'R54' in loc('[data-keep="p7-scope"]').first.inner_text()
-        for key, value in [('account_verified', False), ('day', '1999-01-01'), ('active', []),
+        assert loc('.p7-scope li').count() == 4
+        for token in ('已启用', '未启用', '已排除', 'R33', 'R54', 'R55', 'G5-R1', 'R6 早段'):
+            assert token in loc('.p7-scope').first.inner_text()
+        state['detail']['g4'].update(status='open', code='118000', qty=10)
+        tape = state['detail']['p6']['p7_depth']
+        tape.update(day=DAY, code='118000', status='collecting', running=True, count=102, sina=88, qq=14,
+                    missing=2, duplicates=21, io_errors=0, morning=15, window_count=53, max_gap=13, last_gap=2)
+        page.reload()
+        verify('[data-p7-depth]')
+        for token in ('采集中', '102 帧', '88 / 14 帧', '53 帧', '13 秒'):
+            assert token in loc('[data-p7-depth]').first.inner_text(), token
+        if width == 375:
+            for mark, word in [('break','午休暂停'),('missing','行情缺失'),('io_errors','记录异常')]:
+                tape['status'] = mark
+                page.reload()
+                verify('[data-p7-depth]')
+                assert word in loc('[data-p7-depth]').first.inner_text()
+            tape['status'] = 'collecting'
+        tape['code'] = '128000'
+        page.reload()
+        verify('[data-p7-depth]')
+        assert '采集待核对' in loc('[data-p7-depth]').first.inner_text()
+        assert '102 帧' not in loc('[data-p7-depth]').first.inner_text()
+        state = receipt(legacy=True)
+        page.reload()
+        verify('[data-portfolio="P7-RC1"]')
+        assert not loc('[data-p7-depth]').count()
+        state = receipt()
+        state['heartbeat_age_seconds'] = 600
+        page.reload()
+        verify('.p2-badge')
+        assert not loc('[data-p7-scope],[data-p7-depth]').count()
+        assert '心跳待确认' in loc('.p2-badge').first.inner_text()
+        state = receipt()
+        for key, value in [('bond_data', 'level1'), ('excluded', []), ('name', 'P7-RC1'),
+                           ('account_verified', False), ('day', '1999-01-01'), ('active', []),
                            ('profile', 'unknown'), ('research_sha256', 'unknown'), ('fallback', [])]:
             state['detail']['p7'][key] = value
             page.reload()
@@ -97,14 +143,37 @@ def check(browser, folder, width, theme):
         verify('[data-p7-years]')
         assert loc('[data-p7-years] tbody tr').count() == 7
         assert '不能代表受限版' in loc('main').inner_text()
-        for part in ('182.14', '163.66', '11.10%', '10.16%'):
+        for part in ('1,819,212', '1,633,234', '11.03%', '10.11%'):
             assert part in loc('[data-p7-recent]').inner_text(), part
+        for part in ('2,792,088', '2,496,560', '34.70%', '38.96%'):
+            assert part in loc('[data-p7-all]').inner_text(), part
+        for part in ('963,776 元','192.76%', '11.03%', '824,881 元', '164.98%', '10.11%', '67.60%'):
+            assert part in loc('[data-p7-years]').inner_text(), part
+        assert '尚无独立回测' in loc('main').inner_text()
         assert not loc('.pv-cash').count()
+        loc('[data-keep="p7-data"] summary').focus()
+        page.keyboard.press('Enter')
+        verify('[data-keep="p7-data"] p')
+        loc('[data-keep="p7-archive"] summary').click()
+        verify('[data-p7-history]')
+        assert '964,885 元' in loc('[data-p7-history]').inner_text()
+        assert loc('[data-p7-history] tbody tr').count() == 7
+        assert page.evaluate('''Array.from(document.querySelectorAll('.p7-years th,.p7-years td')).every(
+            e=>e.scrollWidth<=e.clientWidth+1)''')
+        if width == 375:
+            page.add_style_tag(content='body {font-size: 125% !important}')
+            verify('[data-p7-years]')
         page.reload()
         verify('[data-p7-years]')
         loc('a[href="journal.html#definition_p7_v1"]').first.click()
         verify('#report h2')
-        assert 'P7-RC1' in loc('#report').inner_text()
+        assert 'P7-RC2' in loc('#report').inner_text()
+        assert '1,819,212' in loc('#report').inner_text()
+        page.goto(ORIGIN+'journal.html#p6_p7_five_1221')
+        page.wait_for_function("document.querySelector('#report').innerText.includes('p6_p7_five_1221')")
+        verify('#report h2')
+        assert 'P7-RC2' in loc('#report').inner_text()
+        assert '五档决策对照的分年结果' in loc('#report').inner_text()
         page.goto(ORIGIN+'journal.html#p6_p7_x5_1221')
         page.wait_for_function("document.querySelector('#report').innerText.includes('p6_p7_x5_1221')")
         verify('#report h2')
@@ -120,7 +189,7 @@ if __name__ == '__main__':
         browser = driver.chromium.launch(executable_path=os.environ.get('CHROME_BIN'), headless=True)
         try:
             folder = parser.parse_args().folder
-            for size, color in [(320, 'dark'), (390, 'light'), (768, 'dark'), (1280, 'light')]:
+            for size, color in [(320, 'dark'), (375, 'light'), (390, 'light'), (768, 'dark'), (812, 'light'), (1280, 'light')]:
                 check(browser, folder, size, color)
         finally:
             browser.close()
