@@ -1408,17 +1408,38 @@
   }
 
   // Use the actual execution profile, never infer P6 from the calendar or the catalogue.
+  // Only the daemon can attest to the execution profile. The study is never a live receipt.
+  function p7Active(d) {
+    var p=d.p7||{}, base=d.p6||{};
+    function same(a,b){return Array.isArray(a) && a.length===b.length && b.every(function(k){return a.includes(k);});}
+    return p6Active(d) && base.validation==='preorder-v1' && base.feed_clock==='exchange-s' &&
+      p.profile==='p7-rc1-guarded-v1' && p.name==='P7-RC1' && p.execution==='guarded' &&
+      p.account_verified===true && base.account_verified===true && !!p.day && p.day===base.day &&
+      p.research_sha256==='ce7b6f27d5f95345208911e7b955ad78e547de129369410985f5b4efc82234e9' &&
+      same(p.active,['F5-4-R29','wide75','F5-4-R27','F5-4-R37','D4-R41','D4-R42',
+        'G4-R1','G4-R2','G4-R3-price','G4-R4','G4-R5','G4-R6-late']) &&
+      same(p.fallback,['F5-4-R25','F5-4-R33','D4-R54/R55','G4-R3-flow','G4-R6-flow','G5-R1']);
+  }
+  function p7Scope(){
+    return '<details class="pv-rules" data-keep="p7-scope"><summary>受限版的执行范围与未启用条件</summary><ul>'+
+      '<li>F5-4 使用 R29 和盘口走弱时的 75% 上限，R27 保护浮盈，R37 处理隔夜清仓余量。R25、R33 缺同批记录，沿用原仓位和尾盘保护。</li>'+
+      '<li>D4 用 R42 判断提前兑现，R41 允许到期后逐日复核，最迟第 22 个交易日退出。R54、R55 缺主仓时间和回款样本，新增额度沿用原规则。</li>'+
+      '<li>G4 使用 R1、R2 入场检查，R3 的价格条件、R4、R5 和 R6 的 13:30 后条件。转债主动成交方向未核实，R3 卖压和 R6 早段未启用。保留 14:45 平仓。</li>'+
+      '<li>G5 沿用 BDF 第一名。第二、三名的同行否决记录不足，不启用 R1 递补。主仓优先用已核实资金，回款到账、首单终态且买点有效才可补一次。</li>'+
+      '</ul></details>';
+  }
   function portfolioName(d) {
     d=d||{};
+    if(d.p7!==undefined)return p7Active(d)?'P7-RC1':'版本待核对';
     if(p6Active(d))return 'P6 B';
     var host=String(d.portfolio||'').toUpperCase();
     return host==='P4' && /^P5(?:\s|$)/.test((d.d4||{}).note||'') ? 'P5' : host;
   }
-  function hasCards(d) { return ['P4','P5','P6 B'].includes(portfolioName(d)); }
+  function hasCards(d) { return ['P4','P5','P6 B','P7-RC1','版本待核对'].includes(portfolioName(d)); }
   function hasBondPanel(d) { return isP2(d) || hasCards(d); }
   function dipDecision(d) {
     var dd=d.d4||{}, note=String(dd.note||''), cap=note.match(/新增上限(\d+(?:\.\d+)?)%/);
-    if (['P5','P6 B'].includes(portfolioName(d))) {
+    if (['P5','P6 B','P7-RC1'].includes(portfolioName(d))) {
       if (/^P5 原 D4 闸门关闭/.test(note) && dd.gate_open!==true)
         return {label:'不新增',why:'原闸门关闭，旧仓照常管理',skip:true};
       if (cap && Number(cap[1])===0)
@@ -1505,11 +1526,12 @@
         '<p>'+esc(text)+'</p>'+(sub?'<p>'+esc(sub)+'</p>':'')+
         '<div class="pv-value"><span>持仓市值（元）</span><b>'+amount(b && b.value)+'</b><span>'+esc(count)+'</span></div></article>';
     }
+    var guarded=p7Active(d), mismatch=d.p7!==undefined && !guarded;
     var v=p6Active(d)?breakout(t):null;
     var g5Caption=v && v.matched && v.ledger.code ?
       (v.ledger.quantity?v.position:v.ledger.code+' · 空仓'):v?'排名 '+(v.fresh && v.p.rank==='confirmed'?'已确认':'未确认')+
       ' · 行情 '+(v.fresh && v.p.feed==='verified'?'已核验':'未核验'):'';
-    var extra=v?leg(3,'G5','隔夜突破','M4 17l6-6 4 3 6-8M14 6h6v6M4 21h16',v.verdict,
+    var extra=v?leg(3,'G5',guarded?'BDF · 仅第一名':'隔夜突破','M4 17l6-6 4 3 6-8M14 6h6v6M4 21h16',v.verdict,
       v.order,g5Caption):'';
     var pick=f.pick||{}, waiting=!sameReceipt(t,g);
     var mainInfo=current && f.no_trade_reason || (t.position && (t.position.name||t.position.code)) ||
@@ -1517,10 +1539,10 @@
     var bondInfo=waiting?'尚无当日执行记录':g.note || (g.code?g.code+' · ':'')+
       (g.status==='waiting'?'11:29 看信号 · ':'')+(['done','skipped'].includes(g.status)?'当日流程结束':(d.bond_flatten||'14:45')+' 平仓');
     return html+'<div class="pv-label"><b>策略运行</b><span>共用可用资金 · 市值按持仓核对</span></div><div class="pv-legs">'+
-      leg(0,'F5-4',v?'主仓 · R17':'股票主仓','M3 18l7-8 4 4 7-9m-7 0h7v7',t.pending?'委托待核对':mainVerdict(t),mainInfo,total)+
-      leg(1,'D4',v?'低吸 · R4':'低吸篮子','M2 7l10-4 10 4-10 4zM2 12l10 4 10-4M2 17l10 4 10-4',current?dip.label:'上次回报',dip.why,
-        '持有 '+((d.d4||{}).hold_days||20)+' 个交易日 · 主仓优先')+
-      leg(2,'G4','转债日内','M4 8a9 9 0 0 1 16-1l1 2m0-5v5h-5M20 16a9 9 0 0 1-16 1l-1-2m0 5v-5h5',
+      leg(0,'F5-4',guarded?'主仓 · R29 / R27 / R37':v&&!mismatch?'主仓 · R17':'股票主仓','M3 18l7-8 4 4 7-9m-7 0h7v7',t.pending?'委托待核对':mainVerdict(t),mainInfo,total)+
+      leg(1,'D4',guarded?'低吸 · R42 / R41':v&&!mismatch?'低吸 · R4':'低吸篮子','M2 7l10-4 10 4-10 4zM2 12l10 4 10-4M2 17l10 4 10-4',current?dip.label:'上次回报',dip.why,
+        guarded?'到期 20 日 · 逐日复核至 22 日 · 主仓优先':'持有 '+((d.d4||{}).hold_days||20)+' 个交易日 · 主仓优先')+
+      leg(2,'G4',guarded?'转债日内 · 价格条件':'转债日内','M4 8a9 9 0 0 1 16-1l1 2m0-5v5h-5M20 16a9 9 0 0 1-16 1l-1-2m0 5v-5h5',
         bondState(t),bondInfo,prepText(t))+extra+'</div>';
   }
 
@@ -1563,7 +1585,7 @@
     else if (panelDay(t)!==bjToday()) reason='跨日状态待更新';
     else if (t.mode!=='live') reason=({observe:'观察模式',handoff:'等待人工确认'})[t.mode] || '模式待核对';
     else if (String(d.bond_strategy||'').toLowerCase()!=='g4') reason='转债策略待核对';
-    else if (d.p6 && !p6Active(d)) reason='组合版本待核对';
+    else if ((d.p7!==undefined && !p7Active(d)) || (d.p6 && !p6Active(d))) reason='组合版本待核对';
     else if (p6Active(d) && (breakout(t).review || !portfolioBooks(t).pieces[3])) reason='G5 待核对';
     else if (p6Active(d) && breakout(t).pending) reason='运行中 · 委托待核对';
     else if (g.status==='review' || (!sameReceipt(t,g) && (g.qty>0 || g.status==='pending'))) reason='转债需人工核对';
@@ -1622,6 +1644,7 @@
     if(!p.ok && !['非交易日','运行中 · 委托待核对'].includes(p.text))html+='<div class="banner warn">以下为最近一次回报，不能据此确认当前交易状态。</div>';
     if (t.message) html+=plainHint(t.message);
     if (t.web_p2 && t.web_p2.unavailable) html+=plainHint('附加核验暂不可用，以下仅展示交易程序回报。');
+    if(p7Active(d))html+='<p class="pv-caption" data-p7-scope>受限版 · 12 项规则按输入核验，6 项沿用原保护。回测另列。</p>'+p7Scope();
     if(modern)html+=portfolioCards(t,total,age);
     else html+='<div class="p2-legs"><div><span>F7-7 · F5-4 与 D4</span><b>'+esc(mainVerdict(t))+'</b><small>'+esc(total)+'</small></div>'+
       '<div><span>G4 · 转债日内</span><b>'+esc(bondState(t))+'</b><small>'+esc(prepText(t))+'</small></div></div>';
@@ -1644,7 +1667,7 @@
     }).join('')+'</div>';
     if (!modern && age!==null && age>45)html+=plainHint('券商快照距今超过 45 秒，持仓和委托以新回报为准。');
     if(name==='P5' && !d.p6)html+='<p class="pv-caption" data-p6-standby>本次回报为 P5。P6 B 的 G5 隔夜策略未接管账户。<a href="journal.html#p6_check_1218">查看验收记录</a></p>';
-    var studyLink=name==='P4' || name==='P6 B'?'':'<a href="#'+name+'">'+name+' 规则与回测</a>';
+    var studyLink=name==='P7-RC1'?'<a href="#P7">P7-RC1 规则与回测</a>':name==='版本待核对' || name==='P4' || name==='P6 B'?'':'<a href="#'+name+'">'+name+' 规则与回测</a>';
     return html+'<div class="p2-links">'+studyLink+'<a href="#P6">P6 B 回测</a><a href="#G4">G4 规则与回测</a>'+
       (state.tab==='today'?'<a href="#live">实盘详情</a>':'')+'</div></section>';
   }
@@ -1939,11 +1962,64 @@
     if(retry)retry.addEventListener('click',function(){p6Study={};renderAfterUpdate();});
   }
 
+  var p7Study={};
+  function loadP7(){
+    var owner=p7Study;
+    if(owner.loading||owner.failed||owner.data)return;
+    owner.loading=true;
+    abortableFetch('p7-study.json',15000,{credentials:'omit',redirect:'error',cache:'no-store'})
+      .then(async function(r){
+        if(!r.ok)throw new Error('missing');
+        owner.offline=r.headers.get('x-sw-cache')==='true';
+        var x=await decrypt(await r.json(),ls(true,LS_PASS));
+        if(x.kind!=='p7-rc1-research-v1' || x.revision!=='7898374fb' || x.principal!==500000 ||
+           x.end!=='2026-11-06' || !x.annual)throw new Error('wrong research');
+        ['normal','tight'].forEach(function(mode){
+          var a=x.annual[mode];
+          if(!Array.isArray(a)||a.length!==7||!a.every(function(v,i){
+            return Array.isArray(v)&&v.length===4&&v.every(isNum)&&v[0]===2020+i&&v[3]>=0&&v[3]<=100&&
+              Math.abs(v[1]/5000-v[2])<.0051;
+          }))throw new Error('incomplete annual data');
+        });
+        owner.data=x;
+      }).catch(function(){owner.failed=true;}).finally(function(){
+        owner.loading=false;
+        if(owner===p7Study && state.phase==='ready' && state.tab==='strategies' && state.detail==='P7')renderAfterUpdate();
+      });
+  }
+  function p7Detail(){
+    loadP7();
+    var x=p7Study.data;
+    var html='<section class="card pv-study"><div class="pv-row"><h2>P7-RC1</h2><a href="#live">核对实盘状态 ›</a></div>'+
+      '<p>主仓优先，D4 低吸、G4 日内转债和 G5 隔夜突破共用可用资金。</p>'+p7Scope()+
+      '<div class="p2-links"><a href="journal.html#definition_p7_v1">组合说明</a><a href="journal.html#p6_p7_x5_1221">原始研究</a><a href="#P6">P6 B 回测</a></div></section>'+
+      '<section class="card pv-study"><h2>完整 P7-X5 · 历史回测</h2>'+
+      '<p class="banner warn">以下结果仅适用于完整研究版，不能代表受限版的回测或实盘收益。</p>';
+    if(!x)return html+(p7Study.failed?'<p role="alert">回测数据暂不可用或校验未通过。</p><button class="btn" data-retry-p7>重新读取</button>':'<p role="status">正在解密年度回测…</p>')+'</section>';
+    if(p7Study.offline)html+=plainHint('当前查看的是缓存的历史研究。');
+    html+='<p>每年初空仓投入 50 万元，年度间不复投。2026 年截至 11 月 6 日，未年化。每格上行为收益率，下行为日末最大回撤。</p>';
+    function cell(v){return '<td>'+signed(v[2],'%')+'<br><small>回撤 '+num(v[3],2)+'%</small></td>';}
+    function recent(a){
+      return '<td>'+signed(a.slice(4).reduce(function(n,v){return n+v[1];},0)/10000,' 万')+
+        '<br><small>回撤 '+num(Math.max.apply(null,a.slice(4).map(function(v){return v[3];})),2)+'%</small></td>';
+    }
+    var a=x.annual.normal,b=x.annual.tight;
+    return html+'<table data-p7-years class="pv-table pv-years"><thead><tr><th>年份</th><th>普通</th><th>压力</th></tr></thead><tbody>'+
+      a.map(function(v,i){return '<tr><th scope="row">'+v[0]+'</th>'+cell(v)+cell(b[i])+'</tr>';}).join('')+
+      '</tbody></table><h3>2024 年起 · 净盈利合计</h3><table class="pv-table" data-p7-recent><thead><tr><th>普通</th><th>压力</th></tr></thead>'+
+      '<tbody><tr>'+recent(a)+recent(b)+'</tr></tbody></table><p class="pv-caption">净盈利按年相加，回撤取期间最深的单年值。部分早期报价使用代理，转债逐笔及 G5 递补同行证据不完整。研究版本 '+esc(x.revision)+'。</p></section>';
+  }
+  function bindP7(){
+    var retry=app.querySelector('[data-retry-p7]');
+    if(retry)retry.addEventListener('click',function(){p7Study={};renderAfterUpdate();});
+  }
+
   var p2Catalog={
+    P7:{shortName:'RC1 · 四策略共用资金',family:'实盘组合',formula:'P7-RC1 · F5-4 ＋ D4 ＋ G4 ＋ G5',rule:'受限版执行范围和完整研究版回测分列。',rulesTitle:'P7-RC1 组合规则'},
     P6:{shortName:'B · 主仓保护与隔夜突破',family:'实盘组合',formula:'P5 ＋ F5-4-R17 ＋ D4-R4 ＋ G5-BDF',rule:'主仓分档补卖，低吸提前兑现，隔夜突破按闲钱分配。',rulesTitle:'P6 B 组合规则'},
     P5:{shortName:'分批建仓',family:'实盘组合',formula:'F5-4 ＋ D4 ＋ G4',rule:'主仓优先，D4 分批建仓，G4 使用已核实的闲置资金。',rulesTitle:'P5 组合规则'},
     P2:{shortName:'股票与转债共用账户',family:'实盘组合',formula:'F7-7 ＋ G4',rule:'F5-4 与 D4 优先，G4 使用已核实的闲置资金。',rulesTitle:'P2 组合规则'},
-    G4:{shortName:'午前转债日内',family:'可转债日内',formula:'G1 选券 ＋ 两分钟过滤 ＋ 移动止损',rule:'随 P2、P4、P5 或 P6 B 组合运行，共用账户闲置资金。',rulesTitle:'G4 交易规则'}
+    G4:{shortName:'午前转债日内',family:'可转债日内',formula:'G1 选券 ＋ 两分钟过滤 ＋ 移动止损',rule:'随 P2、P4、P5、P6 B 或 P7-RC1 组合运行，共用账户闲置资金。',rulesTitle:'G4 交易规则'}
   };
   var webStudy={};
   function loadStudy(){
@@ -2057,7 +2133,7 @@
     if (!day || !Array.isArray(plan.rows)) return '<p class="empty">交易日计划待回报。</p>';
     var g = d.g1 || {}, same = g.day === day, rows = plan.rows.map(function(r){return Object.assign({},r);});
     if (hasBondPanel(d)) {
-      if (['P5','P6 B'].includes(portfolioName(d)))correctDipSchedule(rows,d);
+      if (['P5','P6 B','P7-RC1'].includes(portfolioName(d)))correctDipSchedule(rows,d);
       addG5Schedule(rows,t);
       addBondSchedule(rows,t);
       return p2Schedule(t,rows,day);
@@ -2666,7 +2742,7 @@
   // ------------------------------------------------------------------ 实盘状态（F5 详情页）
   var liveTrade = { loaded: false, data: null, error: '', pending: null };
   function clearStatus() {
-    webStudy={};p5Study={};p6Study={};
+    webStudy={};p5Study={};p6Study={};p7Study={};
     liveTrade = { loaded: false, data: null, error: '', pending: null };
   }
   function fetchLiveTrade() {
@@ -2811,7 +2887,7 @@
 
     var stratKey = String(det.strategy || '').toLowerCase().replace(/_/g,'-');
     if (hasCards(det))html+=plainHint(portfolioName(det)+' · 主仓采用 '+String(det.pick_rule||'待核对').toUpperCase()+
-      (p6Active(det)?' · R17 分档补卖 · D4-R4 低吸退出':(det.p4||{}).profile==='r15-book-v1'?' · R15 盘口执行':'')+'，下方列出股票模块的基础规则。');
+      (p7Active(det)?' · 受限版 · 以策略卡列出的执行范围为准':det.p7!==undefined?' · 版本待核对':p6Active(det)?' · R17 分档补卖 · D4-R4 低吸退出':(det.p4||{}).profile==='r15-book-v1'?' · R15 盘口执行':'')+'，下方列出股票模块的基础规则。');
     else if (STRAT_LABEL[stratKey]) html += '<p class="small">' + (isP1(det) || hasBondPanel(det) ? '股票策略（含 D4）' : '当前策略') + '：<b>' + esc(accountLabel(state.snap,STRAT_LABEL[stratKey])) + '</b>' +
       (det.pick_rule ? '（买入 ' + esc(String(det.pick_rule).toUpperCase()) + '）' : '') + '</p>';
     if (stratKey === 'f7-5' || stratKey === 'f7-7') html += '<p class="small" data-live-open-gap><b>亏损异动条件 · 高开至少 7%</b></p>';
@@ -3389,7 +3465,7 @@ return html;
     return returnsSort==='year'?(row.annual||{})[year]:row[returnsSort];
   }
   function commonOverview(s) {
-    return '<section class="card p2-focus"><h2>组合与转债专项回放</h2><p>各组与上一版对比，区间和资金口径不同。</p><div class="p2-links"><a href="#P6">P6 B 对 P5</a><a href="#P5">P5 对 P4</a><a href="#P2">P2 对 P1</a><a href="#G4">G4 对 G1</a></div></section>'+sameWindow(s);
+    return '<section class="card p2-focus"><h2>组合与转债专项回放</h2><p>各组与上一版对比，区间和资金口径不同。</p><div class="p2-links"><a href="#P7">P7-RC1 规则与回测</a><a href="#P6">P6 B 对 P5</a><a href="#P5">P5 对 P4</a><a href="#P2">P2 对 P1</a><a href="#G4">G4 对 G1</a></div></section>'+sameWindow(s);
   }
   function sameWindow(s) {
     var c = s.site_comparison;
@@ -3535,6 +3611,7 @@ return html;
     }).join('')+'</tbody></table></div><p>'+esc(test.note)+'</p><details><summary>逐年收益</summary><div class="scroll"><table class="tbl"><thead><tr><th>期间</th>'+test.rows.map(function(r){return '<th>'+esc(r.label)+'</th>';}).join('')+'</tr></thead><tbody>'+years.map(function(y){return '<tr><td>'+esc(y)+(y===test.last.slice(0,4)?' 至 '+esc(test.last.slice(5)):'')+'</td>'+test.rows.map(function(r){return '<td>'+pct(r.yearly[y],2)+'</td>';}).join('')+'</tr>';}).join('')+'</tbody></table></div></details><p class="small muted">来源：'+esc(test.source)+'</p></section>'+annualComparison(s,id,true);
   }
   function viewDetail(s, id) {
+    if(id==='P7')return p7Detail();
     if(id==='P6')return p6Detail();
     if(id==='P5')return p5Detail();
     if (id==='P2' || id==='G4') return p2Detail(s,id);
@@ -3634,16 +3711,16 @@ return html;
     if (OLD_TAB[state.tab]) state.tab = OLD_TAB[state.tab];
     if (!TABS.some(function (t) { return t[0] === state.tab; })) state.tab = 'today';
     var inDetail = state.tab === 'strategies' && !!state.detail;
-    var needsHistory=s.history_iv && (state.stock || (inDetail && !['P1','G1','P2','P5','P6','G4','f-catalog'].includes(state.detail)));
+    var needsHistory=s.history_iv && (state.stock || (inDetail && !['P1','G1','P2','P5','P6','P7','G4','f-catalog'].includes(state.detail)));
     if(needsHistory) loadHistory(s);
     var historyMessage=historyFailure===s ? '<p>历史数据暂时无法读取。</p><button class="btn" data-retry-history>重试历史数据</button>' : '<p>正在读取历史数据…</p>';
     if(needsHistory && state.stock) historyMessage+='<button class="btn" data-close-history>返回</button>';
-    var body = needsHistory ? '<section class="card" role="status">'+historyMessage+'</section>' : state.tab === 'today' ? viewToday(s) : state.tab === 'live' ? '<div data-live-region>' + viewLivePage(s) + '</div>' : state.tab === 'strategies' ? (inDetail ? (['P5','P6'].includes(state.detail)?'':detailOverview(s,state.detail)+recentTrades(s,state.detail)+returnSourceCard(s,state.detail))+viewDetail(s, state.detail) : viewStrategies(s)) :
+    var body = needsHistory ? '<section class="card" role="status">'+historyMessage+'</section>' : state.tab === 'today' ? viewToday(s) : state.tab === 'live' ? '<div data-live-region>' + viewLivePage(s) + '</div>' : state.tab === 'strategies' ? (inDetail ? (['P5','P6','P7'].includes(state.detail)?'':detailOverview(s,state.detail)+recentTrades(s,state.detail)+returnSourceCard(s,state.detail))+viewDetail(s, state.detail) : viewStrategies(s)) :
       state.tab === 'holdings' ? viewHoldings(s) : viewOverview(s);
     inDetail = state.tab === 'strategies' && !!state.detail;          // viewDetail 遇到不认识的会退回列表
     var fr = freshness(s).filter(function (b) { return b.k !== 'ok' || state.tab === 'holdings'; })     // 「今天」的抬头已经写了日期，绿色那条不重复
       .map(function (b) { return '<div class="banner ' + b.k + '">' + b.t + '</div>'; }).join('');
-    if(inDetail && ['P5','P6'].includes(state.detail))fr='';
+    if(inDetail && ['P5','P6','P7'].includes(state.detail))fr='';
     if(watchingLive())fr=state.offline?'<div class="banner warn">研究快照来自离线缓存。实盘状态单独联网核实。</div>':'';
     var head = inDetail ?
       '<header class="top detail"><button class="btn back" data-back="1" aria-label="回到策略列表">‹ 策略</button><h1>' + esc(detailTitle(s, state.detail)) + '</h1><button class="btn" id="refresh">刷新</button></header>' :
@@ -3666,6 +3743,7 @@ return html;
   function bind() {
     bindP5();
     bindP6();
+    bindP7();
     var q = function (sel) { return app.querySelector(sel); };
     app.querySelectorAll('[data-scroll-section]').forEach(function(el){el.addEventListener('click',function(ev){
       ev.preventDefault();var target=document.getElementById(el.dataset.scrollSection);if(target)target.scrollIntoView();

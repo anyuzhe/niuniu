@@ -13,7 +13,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'src'))
 CN = timezone(timedelta(hours=8))
-ROOT_REPORTS = re.compile(r'(?i)(?:CB_(?:STANDALONE_COMPARISON|STRATEGY_EXPLORATION)|G1_(?:FIXED_LIMIT|MECHANISM_STUDY|PEER_STUDY|REPLAY|SWITCHED_DAYS|VENUE_LIQUIDITY_STUDY|depth_switch_pilot|overnight_cash_pilot|split_pilot|standalone_account(?:_recovery)?|stock_(?:beta|lead)_pilot)|definition_(?:G[2345]|P[23456])_v1)\.md')
+ROOT_REPORTS = re.compile(r'(?i)(?:CB_(?:STANDALONE_COMPARISON|STRATEGY_EXPLORATION)|G1_(?:FIXED_LIMIT|MECHANISM_STUDY|PEER_STUDY|REPLAY|SWITCHED_DAYS|VENUE_LIQUIDITY_STUDY|depth_switch_pilot|overnight_cash_pilot|split_pilot|standalone_account(?:_recovery)?|stock_(?:beta|lead)_pilot)|definition_(?:G[2345]|P[234567])_v1)\.md')
 RESEARCH = re.compile(r'research/(?:F54_RISK_INDEX\.md|(?:d4|f54|p[1-6]|g[1-5]|cb|stock)_[a-z0-9_]+/(?:etf/)?[a-zA-Z0-9_-]+\.md)')
 RESERVED = re.compile(r'(?i)(?:BEGIN [A-Z ]*PRIVATE KEY|ssh-(?:rsa|ed25519) |(?:token|password|passphrase|api[_-]?key|密钥|口令|密码)\s*[:=：]\s*\S+|://[^/\s]*@|[?&](?:key|token|signature)=|[a-z0-9+/_-]{80,})')
 
@@ -29,6 +29,7 @@ def clean(text):
 
 
 def group(key):
+    if key == 'definition_p7_v1' or key.startswith('p6_p7_'): return 'P7 组合'
     if key.startswith('d4_'): return 'D4'
     if key.startswith(('f54_', 'stock_')): return 'F5-4'
     if key.startswith('p1_'): return 'P1'

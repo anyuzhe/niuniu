@@ -497,8 +497,20 @@ class SnapshotAndPublishTests(unittest.TestCase):
         self.assertIn('kind', snap['signals'][me.autorecord.KINDS[0]])
         json.dumps(snap, allow_nan=False)
 
+    def test_publish_rejects_missing_batch_before_any_transfer(self):
+        release = self.out / '.daily_forward' / 'release.json'
+        release.parent.mkdir()
+        release.write_text('{}', encoding='utf-8')
+        with self.patched(), mock.patch.object(me, 'push_bytes') as push:
+            result = me.publish(self.out, self.panel, None, {}, now=self.now, passphrase=PASS,
+                                config=dict(host='root@h', remote_dir='/srv/x'))
+        push.assert_not_called()
+        self.assertEqual(result['status'], 'error')
+        self.assertIn('Missing verified daily batch', result['message'])
+
     def patched(self):
-        return mock.patch.multiple(me, _signal_view=lambda k, *a: {'kind': k}, _forward_view=lambda o, p, c, k: {'kind': k},
+        # Keep the batch sentinel next to the synthetic feed, away from the host's real release.
+        return mock.patch.multiple(me, F_SOURCE=self.out / 'no-f.json', _signal_view=lambda k, *a: {'kind': k}, _forward_view=lambda o, p, c, k: {'kind': k},
                                    _holdings_view=lambda *a: {'plans': {}})
 
     def test_snapshot_shape_and_freshness(self):
