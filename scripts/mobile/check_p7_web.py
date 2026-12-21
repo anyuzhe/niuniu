@@ -126,6 +126,17 @@ def check(browser, folder, width, theme):
         loc('[data-keep="p7-scope"] summary').first.click()
         verify('[data-keep="p7-scope"] li')
         assert '第二、第三名' in loc('.p7-scope').first.inner_text()
+        assert not loc('[data-p7-range],[data-p7-ambiguous]').count()
+        info['p7_history']['bounded_days']=['2026-11-17','2026-12-10']
+        info['p7_batch']=dict(day=p['day'],status='credit_ambiguous')
+        page.reload()
+        verify('[data-p7-range]')
+        assert '2 个交易日' in loc('[data-p7-range]').first.inner_text()
+        assert '本批 D4 未开新仓' in loc('[data-p7-ambiguous]').first.inner_text()
+        info['p7_batch']['day']='2025-01-01'
+        page.reload()
+        verify('[data-p7-range]')
+        assert not loc('[data-p7-ambiguous]').count()
         info['p7_history']['status']='incomplete'
         page.reload()
         verify('[data-portfolio="版本待核对"]')
@@ -162,7 +173,7 @@ def check(browser, folder, width, theme):
         loc('[data-p7-verification] summary').click()
         verify('[data-p7-verification] ul')
         assert loc('[data-p7-verification] li').count() == 4
-        for label in ('R25','R33','R54','R55','G5','未切换交易进程','新增否决 1 日'):
+        for label in ('R25','R33','R54','R55','G5','未切换交易进程','新增否决 1 日','2,271 只','18,200 股','整个区间'):
             assert label in loc('[data-p7-verification]').inner_text()
         assert loc('[data-p7-verification] a').first.get_attribute('href') == 'journal.html#p6_p7_full_1221'
         for part in ('1,819,212', '1,633,234', '11.03%', '10.11%'):
@@ -209,6 +220,15 @@ def check(browser, folder, width, theme):
         assert loc('#list a[aria-current="page"]').first.get_attribute('href') == '#p6_p7_exec_1221'
         assert '下一步计划' in loc('#report').inner_text()
         assert '净回款' in loc('#report').inner_text()
+        page.goto(ORIGIN+'#P7')
+        verify('[data-p7-verification] summary')
+        if not loc('[data-p7-verification] ul').first.is_visible():
+            loc('[data-p7-verification] summary').first.click()
+        loc('[data-p7-verification] a[href="journal.html#p6_p7_ready_1222"]').first.click()
+        page.wait_for_function("document.querySelector('#report h2')?.innerText.includes('回款区间与盘中验收')")
+        assert '下一步计划' in loc('#report').inner_text()
+        assert '22.42%' in loc('#report').inner_text() and '26.25%' in loc('#report').inner_text()
+        assert not errors, errors
         print('P7 OK', width, theme, flush=True)
     finally:
         ctx.close()

@@ -1719,6 +1719,15 @@
       var full=name==='P7', five=full || name==='P7-RC2';
       html+='<p class="pv-caption" data-p7-scope>'+(full?'完整 P7 · 五档版已启用 16 项。排除两项转债逐笔卖压条件。':five?'五档受限版 · 已启用 12 项，4 组未启用，2 个卖压条件已排除。':'RC1 受限版 · 已启用 12 项，6 组未启用。')+
         '启用不代表今天已触发。</p>'+p7Scope(five,false,full);
+      if(full){
+        var bounded=d.p6.p7_history.bounded_days, batch=d.p6.p7_batch||{};
+        if(Array.isArray(bounded) && bounded.length>0){
+          html+='<p class="pv-caption" data-p7-range>历史回款有 '+bounded.length+' 个交易日按区间核验。资金可用额以券商当前回报为准。</p>';
+        }
+        if(batch.day===day && day===bjToday() && batch.status==='credit_ambiguous'){
+          html+='<div class="banner warn" data-p7-ambiguous>历史回款差异可能改变仓位或留资，本批 D4 未开新仓。</div>';
+        }
+      }
     }
     if(modern)html+=portfolioCards(t,total,age);
     else html+='<div class="p2-legs"><div><span>F7-7 · F5-4 与 D4</span><b>'+esc(mainVerdict(t))+'</b><small>'+esc(total)+'</small></div>'+
@@ -2092,12 +2101,12 @@
       '<p class="pv-caption">以下是 2026 年 12 月 21 日上线配置。已启用表示规则可以参与判断，当日触发和成交以实盘回报为准。</p>'+
       p7Scope(true,true)+
       '<details class="pv-rules" data-keep="p7-verification" data-p7-verification><summary>完整 P7 · 执行测试与上线缺口</summary>'+
-      '<p>12 月 21 日盘后重跑历史账户，未切换交易进程。以下列出候选代码的测试结果，当前版本以实盘页回报为准。</p>'+
-      '<ul><li><strong>F5-4 · R25</strong><p>已复核 147 次主仓决策。首买和补买共用总限额，仍需核对六个收盘点和逐股损益。</p></li>'+
-      '<li><strong>F5-4 · R33</strong><p>14:50 与 14:55 分批减仓。已模拟部分成交和重启，尚缺连续两个持仓日的实采封单和逐笔容量。</p></li>'+
-      '<li><strong>D4 · R54 / R55</strong><p>已复核 1,658 日预测，并查到后续 31 日内两个主仓触发日。11 月 17 日、12 月 10 日缺少可核验的净回款时间。</p></li>'+
-      '<li><strong>G5 · R1</strong><p>补查 11 个候选日的 22 组同行。新增否决 1 日，当日原成交为零。隔离测试验证了第二名只报一次，盘中三名及各自同行仍待联合核验。</p></li></ul>'+
-      '<div class="p2-links"><a href="journal.html#p6_p7_full_1221">查看历史复核</a><a href="journal.html#p6_p7_exec_1221">查看执行测试与下一步</a></div></details>'+
+      '<p>12 月 22 日盘前核查时未切换交易进程。下列结果来自候选版回放，当前版本请看实盘页。</p>'+
+      '<ul><li><strong>F5-4 · R25</strong><p>已核对 147 次主仓决策和最近 6 个收盘点。D4 同期空仓，首买和补买共用限额。</p></li>'+
+      '<li><strong>F5-4 · R33</strong><p>22 组判断与历史记录一致。两组触发后，按成交容量模拟最多可卖 100 股和 18,200 股。仍需核对真实持仓的双日盘口和到达时间。</p></li>'+
+      '<li><strong>D4 · R54 / R55</strong><p>两次历史净回款时间未知。候选版核对整个区间，结果可能影响仓位或留资就跳过该批新增。12 月 22 日的仓位分支不受影响。</p></li>'+
+      '<li><strong>G5 · R1</strong><p>11 个候选日新增否决 1 日。候选版改读采集主库，盘前筛出 2,271 只。真实前三名和同行能否按时到齐，仍需开盘验证。</p></li></ul>'+
+      '<div class="p2-links"><a href="journal.html#p6_p7_full_1221">查看历史复核</a><a href="journal.html#p6_p7_exec_1221">查看执行测试</a><a href="journal.html#p6_p7_ready_1222">查看盘前核查与下一步</a></div></details>'+
       '<details class="pv-rules" data-keep="p7-data"><summary>G4 如何采集五档和处理缺档</summary>'+
       '<p>新浪为主，腾讯备用，只用同一来源的完整双边五档。新买要求报价未满 4 秒，缺档只在原窗口重查。深市备用量按手换算后，每档保守扣 5 张估算容量。取整误差影响结论时跳过缩量判断。</p>'+
       '<p>11:24、11:28 和 11:29 核对股债报价。买单在途或持仓时，11:29 至午休前、13:00 至 14:30:20 独立采集，目标间隔约 1.5 秒。重复时刻只算一帧。</p>'+
