@@ -1410,22 +1410,20 @@
   // Use the actual execution profile, never infer P6 from the calendar or the catalogue.
   // Only the daemon can attest to the execution profile. The study is never a live receipt.
   var p7FiveHash='00a9f7cda4b62be896bb974e1d15070ab481e18ae9411bf155574e9cbd662b7c';
-  function p7Active(d) {
+  function p7Configured(d) {
     var p=d.p7||{}, base=d.p6||{};
     function same(a,b){return Array.isArray(a) && a.length===b.length && b.every(function(k){return a.includes(k);});}
     if(p.name==='P7'){
-      var h=base.p7_history||{};
       return p.profile==='p7-five-full-v1' && p.execution==='full' && p.research_sha256===p7FiveHash &&
         p6Active(d) && base.validation==='preorder-v1' && base.feed_clock==='exchange-s' &&
-        p.account_verified===true && base.account_verified===true && !!p.day && p.day===base.day &&
+        !!p.day && p.day===base.day &&
         p.bond_data==='five-level-v1' && same(p.excluded,['G4-R3-flow','G4-R6-flow']) &&
-        h.status==='verified' && /^\d{4}-\d{2}-\d{2}$/.test(h.asof) && h.asof<p.day &&
-        Number.isSafeInteger(h.forecasts) && h.forecasts>=120 && same(p.fallback,[]) &&
+        same(p.fallback,[]) &&
         same(p.active,['F5-4-R29','wide75','F5-4-R27','F5-4-R37','D4-R41','D4-R42',
           'G4-R1','G4-R2','G4-R3-price','G4-R4','G4-R5','G4-R6-late','F5-4-R25','F5-4-R33','D4-R54/R55','G5-R1']);
     }
     if(!(p6Active(d) && base.validation==='preorder-v1' && base.feed_clock==='exchange-s' &&
-      p.execution==='guarded' && p.account_verified===true && base.account_verified===true &&
+      p.execution==='guarded' &&
       !!p.day && p.day===base.day && same(p.active,['F5-4-R29','wide75','F5-4-R27','F5-4-R37','D4-R41','D4-R42',
         'G4-R1','G4-R2','G4-R3-price','G4-R4','G4-R5','G4-R6-late'])))return false;
     if(p.name==='P7-RC2')return p.profile==='p7-rc2-five-guarded-v1' && p.research_sha256===p7FiveHash &&
@@ -1435,6 +1433,25 @@
       p.research_sha256==='ce7b6f27d5f95345208911e7b955ad78e547de129369410985f5b4efc82234e9' &&
       p.excluded===undefined && p.bond_data===undefined &&
       same(p.fallback,['F5-4-R25','F5-4-R33','D4-R54/R55','G4-R3-flow','G4-R6-flow','G5-R1']);
+  }
+  function p7Active(d){
+    if(!p7Configured(d) || d.p7.account_verified!==true || d.p6.account_verified!==true)return false;
+    var p=d.p7, h=d.p6.p7_history||{};
+    return p.name!=='P7' || (h.status==='verified' && /^\d{4}-\d{2}-\d{2}$/.test(h.asof) && h.asof<p.day &&
+        Number.isSafeInteger(h.forecasts) && h.forecasts>=120);
+  }
+  function p7Notice(t){
+    var d=t.detail||{}, p=d.p7||{}, base=d.p6||{}, age=ageNow(t);
+    if(!p7Configured(d) || !sameReceipt(t,p) || !t.running || t.mode!=='live' || !t.last_run ||
+       !isNum(age) || age>300 || age<0)return '';
+    var reason='', proof=base.p7_switch||{};
+    if(p.account_verified===false && base.account_verified===false){
+      reason='进程已加载 '+p.name+'，等待当日账户核验。';
+    }else if(p.name==='P7' && p.account_verified===true && base.account_verified===true){
+      if(!p7Active(d))reason='P7 历史记录待补齐，暂停依赖该记录的主仓买入和 D4 新增。已有持仓仍按实际可卖数量核对退出。';
+      if(proof.day===p.day && proof.status==='settled_missing_basis')reason+=' D4 卖出回款已核清，缺少历史市值，暂不计算回款率。';
+    }
+    return reason?'<div data-p7-notice class="banner warn">'+esc(reason)+'</div>':'';
   }
   function p7Current(t){
     var d=t.detail||{}, age=ageNow(t);
@@ -1452,8 +1469,8 @@
   ];
   function p7Scope(five,expanded,full){
     var additions={
-      'F5-4':'R25 按近五日低吸损益限制主仓总预算。R33 在连续封板走弱时分两次减仓，扣除已经卖出的股数。',
-      D4:'R54 按主仓近期买点和回款速度调整低吸数量。R55 保护预留资金，追买也受限。',
+      'F5-4':'R25 按近五日低吸损益限制主仓总预算。R33 在 14:50 和 14:55 分段核对减仓。缺同批对照、连续盘口或成交容量时跳过相应操作，已卖数量不再重复计算。',
+      D4:'R54 按主仓近期买点和回款速度调整低吸数量。R55 保护预留资金，追买也受限。历史缺失不阻断已核实持仓的正常退出，回款只认实际到账。',
       G5:'G5-R1 只在第一名明确不合格，且第二、第三名分别通过时选择第二名。资金不足、行情不全或委托失败均不换股。'
     };
     var list=p7Rules.map(function(r){
@@ -1715,6 +1732,7 @@
     if(!p.ok && !['非交易日','运行中 · 委托待核对'].includes(p.text))html+='<div class="banner warn">以下为最近一次回报，不能据此确认当前交易状态。</div>';
     if (t.message) html+=plainHint(t.message);
     if (t.web_p2 && t.web_p2.unavailable) html+=plainHint('附加核验暂不可用，以下仅展示交易程序回报。');
+    html+=p7Notice(t);
     if(p7Current(t)){
       var full=name==='P7', five=full || name==='P7-RC2';
       html+='<p class="pv-caption" data-p7-scope>'+(full?'完整 P7 · 五档版已启用 16 项。排除两项转债逐笔卖压条件。':five?'五档受限版 · 已启用 12 项，4 组未启用，2 个卖压条件已排除。':'RC1 受限版 · 已启用 12 项，6 组未启用。')+
@@ -2096,16 +2114,16 @@
   function p7Detail(){
     loadP7();
     var x=p7Study.data;
-    var html='<section class="card pv-study"><div class="pv-row"><h2>P7-RC2 · 五档受限版</h2><a href="#live">核对实盘状态 ›</a></div>'+
+    var html='<section class="card pv-study"><div class="pv-row"><h2>P7 · 五档组合</h2><a href="#live">核对实盘状态 ›</a></div>'+
       '<p>F5-4 主仓优先。D4 低吸、G4 转债和 G5 隔夜突破共用账户余额，已成交且到账的资金才能再次使用。</p>'+
-      '<p class="pv-caption">以下是 2026 年 12 月 21 日上线配置。已启用表示规则可以参与判断，当日触发和成交以实盘回报为准。</p>'+
-      p7Scope(true,true)+
-      '<details class="pv-rules" data-keep="p7-verification" data-p7-verification><summary>完整 P7 · 执行测试与上线缺口</summary>'+
-      '<p>12 月 22 日盘前核查时未切换交易进程。下列结果来自候选版回放，当前版本请看实盘页。</p>'+
+      '<p class="pv-caption">以下为完整 P7 的 16 项规则。实盘页按当日运行回执区分完整 P7 和受限版。每次操作单独核验，缺少必要数据时跳过该操作。</p>'+
+      p7Scope(true,true,true)+
+      '<details class="pv-rules" data-keep="p7-verification" data-p7-verification><summary>完整 P7 · 执行测试与盘中验证</summary>'+
+      '<p>12 月 22 日离线回放已复核。尚无持仓或未触发信号时，相关实盘路径仍待验证。当前版本请看实盘页。</p>'+
       '<ul><li><strong>F5-4 · R25</strong><p>已核对 147 次主仓决策和最近 6 个收盘点。D4 同期空仓，首买和补买共用限额。</p></li>'+
       '<li><strong>F5-4 · R33</strong><p>22 组判断与历史记录一致。两组触发后，按成交容量模拟最多可卖 100 股和 18,200 股。仍需核对真实持仓的双日盘口和到达时间。</p></li>'+
-      '<li><strong>D4 · R54 / R55</strong><p>两次历史净回款时间未知。候选版核对整个区间，结果可能影响仓位或留资就跳过该批新增。12 月 22 日的仓位分支不受影响。</p></li>'+
-      '<li><strong>G5 · R1</strong><p>11 个候选日新增否决 1 日。候选版改读采集主库，盘前筛出 2,271 只。真实前三名和同行能否按时到齐，仍需开盘验证。</p></li></ul>'+
+      '<li><strong>D4 · R54 / R55</strong><p>两次历史净回款时间未知。按整个区间核验，结果可能影响仓位或留资就跳过该批新增。12 月 22 日的仓位分支不受影响。</p></li>'+
+      '<li><strong>G5 · R1</strong><p>11 个候选日新增否决 1 日。采集节点读取主库，盘前筛出 2,271 只。真实前三名和同行能否按时到齐，仍需开盘验证。</p></li></ul>'+
       '<div class="p2-links"><a href="journal.html#p6_p7_full_1221">查看历史复核</a><a href="journal.html#p6_p7_exec_1221">查看执行测试</a><a href="journal.html#p6_p7_ready_1222">查看盘前核查与下一步</a></div></details>'+
       '<details class="pv-rules" data-keep="p7-data"><summary>G4 如何采集五档和处理缺档</summary>'+
       '<p>新浪为主，腾讯备用，只用同一来源的完整双边五档。新买要求报价未满 4 秒，缺档只在原窗口重查。深市备用量按手换算后，每档保守扣 5 张估算容量。取整误差影响结论时跳过缩量判断。</p>'+
@@ -2113,7 +2131,7 @@
       '<p>缩量判断需要午前至少 10 帧、最近 15 秒至少 3 帧。13:30 起的 R6 需要最近五分钟至少 50 帧，首尾缺口各不超过 12 秒，相邻间隔不超过 15 秒。原止损、止盈和 14:45 平仓独立保留。</p></details>'+
       '<div class="p2-links"><a href="journal.html#definition_p7_v1">完整策略说明</a><a href="journal.html#p6_p7_five_1221">五档研究日志</a><a href="#P6">P6 B 回测</a></div></section>'+
       '<section class="card pv-study p7-results"><h2>RC2 五档研究版 · 历史回测</h2>'+
-      '<p class="banner warn">实盘受限版尚无独立回测。研究版含未上线的主仓、D4 和 G5 规则，以下数字不能代表受限版收益或实际成交。</p>';
+      '<p class="banner warn">下表是五档研究版历史模拟。实盘缺数据时会跳过相应操作，以下数字不能代表受限版收益或实际成交。受限版尚无独立回测。</p>';
     if(!x)return html+(p7Study.failed?'<p role="alert">回测数据暂不可用或校验未通过。</p><button class="btn" data-retry-p7>重新读取</button>':'<p role="status">正在解密年度回测…</p>')+'</section>';
     if(p7Study.offline)html+=plainHint('当前查看的是缓存的历史研究。');
     html+='<p>每年以 50 万元空仓起步，跨年不复投。2026 年截至 11 月 6 日，未年化。压力成交采用更严格的成交等待和容量限制。</p>'+
@@ -2133,11 +2151,11 @@
   }
 
   var p2Catalog={
-    P7:{shortName:'RC2 · 五档受限版',family:'实盘组合',formula:'P7-RC2 · F5-4 ＋ D4 ＋ G4 ＋ G5',rule:'四策略共享资金。查看实盘启用范围和五档研究版逐年回测。',rulesTitle:'P7-RC2 组合规则'},
+    P7:{shortName:'P7 · 五档组合',family:'实盘组合',formula:'P7 · F5-4 ＋ D4 ＋ G4 ＋ G5',rule:'四策略共享资金。查看实盘启用范围和五档研究版逐年回测。',rulesTitle:'P7 组合规则'},
     P6:{shortName:'B · 主仓保护与隔夜突破',family:'实盘组合',formula:'P5 ＋ F5-4-R17 ＋ D4-R4 ＋ G5-BDF',rule:'主仓分档补卖，低吸提前兑现，隔夜突破按闲钱分配。',rulesTitle:'P6 B 组合规则'},
     P5:{shortName:'分批建仓',family:'实盘组合',formula:'F5-4 ＋ D4 ＋ G4',rule:'主仓优先，D4 分批建仓，G4 使用已核实的闲置资金。',rulesTitle:'P5 组合规则'},
     P2:{shortName:'股票与转债共用账户',family:'实盘组合',formula:'F7-7 ＋ G4',rule:'F5-4 与 D4 优先，G4 使用已核实的闲置资金。',rulesTitle:'P2 组合规则'},
-    G4:{shortName:'午前转债日内',family:'可转债日内',formula:'G1 选券 ＋ 两分钟过滤 ＋ 移动止损',rule:'随 P2、P4、P5、P6 B 或 P7-RC2 组合运行，共用账户闲置资金。',rulesTitle:'G4 交易规则'}
+    G4:{shortName:'午前转债日内',family:'可转债日内',formula:'G1 选券 ＋ 两分钟过滤 ＋ 移动止损',rule:'随 P2、P4、P5、P6 B 或 P7 五档组合运行，共用账户闲置资金。',rulesTitle:'G4 交易规则'}
   };
   var webStudy={};
   function loadStudy(){
@@ -2188,7 +2206,7 @@
     var bond=id==='G4', def=p2Catalog[id];
     var lines=(((webStudy.data||{}).rules||{})[id] || []);
     if(!Array.isArray(lines) || !lines.length)lines=[def.rule];
-    var rc2=bond?'<p class="p2-hint">本页展示 G4 基础规则和原专项回测。P7-RC2 另加五档入场检查与分批退出，排除主动卖压条件。</p><div class="p2-links"><a href="#P7">P7-RC2 执行范围与回测</a></div>':'';
+    var rc2=bond?'<p class="p2-hint">本页展示 G4 基础规则和原专项回测。P7 五档版另加五档入场检查与分批退出，排除主动卖压条件。</p><div class="p2-links"><a href="#P7">P7 五档执行范围与回测</a></div>':'';
     return '<section class="card p2-focus"><h2>'+esc(def.rulesTitle)+'</h2><b>'+esc(def.formula)+'</b>'+rc2+'<ol class="p2-rules">'+lines.map(function(v){return '<li>'+esc(v)+'</li>';}).join('')+
       '</ol><div class="p2-links"><a href="#live">查看实盘</a><a href="#'+(bond?'P2':'G4')+'">'+(bond?'P2 组合':'G4 转债')+'</a><a href="#'+(bond?'G1':'P1')+'">原版 '+(bond?'G1':'P1')+'</a></div></section>'+comparisonPanel(id);
   }
@@ -3006,7 +3024,7 @@
 
     var stratKey = String(det.strategy || '').toLowerCase().replace(/_/g,'-');
     if (hasCards(det))html+=plainHint(portfolioName(det)+' · 主仓采用 '+String(det.pick_rule||'待核对').toUpperCase()+
-      (p7Active(det)?' · 受限版 · 以策略卡列出的执行范围为准':det.p7!==undefined?' · 版本待核对':p6Active(det)?' · R17 分档补卖 · D4-R4 低吸退出':(det.p4||{}).profile==='r15-book-v1'?' · R15 盘口执行':'')+'，下方列出股票模块的基础规则。');
+      (p7Active(det)?(det.p7.name==='P7'?' · 完整五档版':' · 受限版')+' · 以策略卡列出的执行范围为准':det.p7!==undefined?' · 版本待核对':p6Active(det)?' · R17 分档补卖 · D4-R4 低吸退出':(det.p4||{}).profile==='r15-book-v1'?' · R15 盘口执行':'')+'，下方列出股票模块的基础规则。');
     else if (STRAT_LABEL[stratKey]) html += '<p class="small">' + (isP1(det) || hasBondPanel(det) ? '股票策略（含 D4）' : '当前策略') + '：<b>' + esc(accountLabel(state.snap,STRAT_LABEL[stratKey])) + '</b>' +
       (det.pick_rule ? '（买入 ' + esc(String(det.pick_rule).toUpperCase()) + '）' : '') + '</p>';
     if (stratKey === 'f7-5' || stratKey === 'f7-7') html += '<p class="small" data-live-open-gap><b>亏损异动条件 · 高开至少 7%</b></p>';

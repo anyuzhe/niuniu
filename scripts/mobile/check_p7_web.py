@@ -137,9 +137,26 @@ def check(browser, folder, width, theme):
         page.reload()
         verify('[data-p7-range]')
         assert not loc('[data-p7-ambiguous]').count()
+        p['account_verified']=info['account_verified']=False
+        page.reload()
+        verify('[data-p7-notice]')
+        assert '等待当日账户核验' in loc('[data-p7-notice]').first.inner_text()
+        assert not loc('[data-p7-scope]').count()
+        p['account_verified']=info['account_verified']=True
         info['p7_history']['status']='incomplete'
+        info['p7_switch']=dict(day=p['day'],status='settled_missing_basis')
+        page.reload()
+        verify('[data-p7-notice]')
+        assert '暂停依赖' in loc('[data-p7-notice]').first.inner_text()
+        assert '卖出回款已核清' in loc('[data-p7-notice]').first.inner_text()
+        info['p7_switch']['day']='1999-01-01'
         page.reload()
         verify('[data-portfolio="版本待核对"]')
+        assert '卖出回款已核清' not in loc('[data-p7-notice]').first.inner_text()
+        state['heartbeat_age_seconds']=600
+        page.reload()
+        verify('.p2-badge')
+        assert not loc('[data-p7-notice]').count()
         state = receipt(legacy=True)
         page.reload()
         verify('[data-portfolio="P7-RC1"]')
@@ -173,7 +190,7 @@ def check(browser, folder, width, theme):
         loc('[data-p7-verification] summary').click()
         verify('[data-p7-verification] ul')
         assert loc('[data-p7-verification] li').count() == 4
-        for label in ('R25','R33','R54','R55','G5','未切换交易进程','新增否决 1 日','2,271 只','18,200 股','整个区间'):
+        for label in ('R25','R33','R54','R55','G5','仍待验证','新增否决 1 日','2,271 只','18,200 股','整个区间'):
             assert label in loc('[data-p7-verification]').inner_text()
         assert loc('[data-p7-verification] a').first.get_attribute('href') == 'journal.html#p6_p7_full_1221'
         for part in ('1,819,212', '1,633,234', '11.03%', '10.11%'):
