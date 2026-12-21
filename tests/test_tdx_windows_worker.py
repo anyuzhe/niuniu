@@ -20,7 +20,7 @@ class SupervisorTests(unittest.TestCase):
     def test_ssh_uses_only_scoped_loopback_forward_and_pinned_host(self):
         cmd=s.tunnel_command({**self.config(),'offline_only':False},'C:/Windows')
         self.assertIn('StrictHostKeyChecking=yes',cmd);self.assertIn('BatchMode=yes',cmd)
-        self.assertEqual(cmd[-2: ],['127.0.0.1:18943:127.0.0.1:18943','tdx-transfer@8.136.98.55'])
+        self.assertEqual(cmd[-2: ],['127.0.0.1:18943:127.0.0.1:18943','tdx-transfer@47.99.170.178'])
         self.assertNotIn('-R',cmd);self.assertNotIn('-A',cmd)
     def test_worker_cannot_start_prepare_or_clear_stop(self):
         cmd=s.worker_command(self.config());self.assertIn('quantlab.agent.tdx_collection_cli',cmd)

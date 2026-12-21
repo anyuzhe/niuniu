@@ -33,7 +33,7 @@ def tunnel_command(c,system_root):
         '-o','IdentitiesOnly=yes','-o','BatchMode=yes','-o','StrictHostKeyChecking=yes',
         '-o','UserKnownHostsFile='+c['known_hosts_file'],'-o','ExitOnForwardFailure=yes',
         '-o','ConnectTimeout=15','-o','ServerAliveInterval=30','-o','ServerAliveCountMax=3',
-        '-L','127.0.0.1:18943:127.0.0.1:18943','tdx-transfer@8.136.98.55']
+        '-L','127.0.0.1:18943:127.0.0.1:18943','tdx-transfer@47.99.170.178']
 
 def worker_command(c):
     python=str(PureWindowsPath(c['code_root'])/'.venv/Scripts/python.exe')
