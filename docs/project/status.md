@@ -1,5 +1,7 @@
 # 当前状态与后续路线
 
+**2026 年 12 月 21 日 · v111 P7 执行核查**　[实盘](https://nb-q7m3.aiiiiai.com/#live)仍按实际回执展示。当前五档受限版 P7-RC2，完整 P7 的 16 项规则需要版本、账户、日期、历史就绪和清单完全匹配才显示。[执行与恢复测试](https://nb-q7m3.aiiiiai.com/journal.html#p6_p7_exec_1221)说明净回款、连续尾盘和三组行情缺口。未切换交易服务。
+
 **2026 年 12 月 21 日 · v110 P7 四组复核**　[完整 P7 验证进度](https://nb-q7m3.aiiiiai.com/#P7)分列主仓 R25、R33、D4-R54/R55 和 G5-R1 的离线结果与生产缺口。[研究日志](https://nb-q7m3.aiiiiai.com/journal.html#p6_p7_full_1221)追加 1 组 2 篇。原 266 组 596 篇保留，年度曲线未替换。实盘按真实回执显示 P7-RC2，四组尚未启用。
 
 **2026 年 12 月 21 日 · v109 P7-RC2 五档受限版**　[实盘](https://nb-q7m3.aiiiiai.com/#live)核对版本、账户、日期、研究指纹及启用、未启用、排除清单。四张卡共用资金，G4 展示已收到的五档采集统计和异常。无有效回执不确认启用。保留 RC1 回执兼容。[策略和回测](https://nb-q7m3.aiiiiai.com/#P7)按每年 50 万元列出 RC2 五档研究版的净盈利、收益率及回撤，另列 RC1 历史对照。实盘受限版暂无独立回测。[组合说明](https://nb-q7m3.aiiiiai.com/journal.html#definition_p7_v1)和[五档研究](https://nb-q7m3.aiiiiai.com/journal.html#p6_p7_five_1221)分开标明上线范围与历史假设。

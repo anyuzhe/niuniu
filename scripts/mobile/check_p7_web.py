@@ -113,6 +113,22 @@ def check(browser, folder, width, theme):
         verify('[data-p7-depth]')
         assert '采集待核对' in loc('[data-p7-depth]').first.inner_text()
         assert '102 帧' not in loc('[data-p7-depth]').first.inner_text()
+        state = receipt()
+        p = state['detail']['p7']
+        p.update(profile='p7-five-full-v1',name='P7',execution='full',active=p['active']+p['fallback'],fallback=[])
+        info = state['detail']['p6']
+        info['p7_history']=dict(status='verified',asof='2026-01-02',forecasts=1600)
+        page.reload()
+        verify('[data-portfolio="P7"]')
+        assert '16 项' in loc('[data-p7-scope]').first.inner_text()
+        for leg,part in [('D4','R54'),('F5-4','R33'),('G5','R1')]:
+            assert part in loc(f'[data-leg="{leg}"]').first.inner_text()
+        loc('[data-keep="p7-scope"] summary').first.click()
+        verify('[data-keep="p7-scope"] li')
+        assert '第二、第三名' in loc('.p7-scope').first.inner_text()
+        info['p7_history']['status']='incomplete'
+        page.reload()
+        verify('[data-portfolio="版本待核对"]')
         state = receipt(legacy=True)
         page.reload()
         verify('[data-portfolio="P7-RC1"]')
@@ -148,7 +164,7 @@ def check(browser, folder, width, theme):
         assert loc('[data-p7-verification] li').count() == 4
         for label in ('R25','R33','R54','R55','G5','未切换交易进程','新增否决 1 日'):
             assert label in loc('[data-p7-verification]').inner_text()
-        assert loc('[data-p7-verification] a').get_attribute('href') == 'journal.html#p6_p7_full_1221'
+        assert loc('[data-p7-verification] a').first.get_attribute('href') == 'journal.html#p6_p7_full_1221'
         for part in ('1,819,212', '1,633,234', '11.03%', '10.11%'):
             assert part in loc('[data-p7-recent]').inner_text(), part
         for part in ('2,792,088', '2,496,560', '34.70%', '38.96%'):
@@ -187,6 +203,12 @@ def check(browser, folder, width, theme):
         page.wait_for_function("document.querySelector('#report').innerText.includes('p6_p7_full_1221')")
         assert '2021-12-10' in loc('#report').inner_text()
         assert '下一步计划' in loc('#report').inner_text()
+        page.goto(ORIGIN+'journal.html#p6_p7_exec_1221')
+        verify('#report h2')
+        page.wait_for_function("document.querySelector('#report h2').innerText.includes('执行测试与上线核查')")
+        assert loc('#list a[aria-current="page"]').first.get_attribute('href') == '#p6_p7_exec_1221'
+        assert '下一步计划' in loc('#report').inner_text()
+        assert '净回款' in loc('#report').inner_text()
         print('P7 OK', width, theme, flush=True)
     finally:
         ctx.close()
