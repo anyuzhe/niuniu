@@ -1437,7 +1437,7 @@
     ['G4','日内转债','R1 检查涨幅空间，R2 检查股债背离。R3 只看价格，R4 分批减仓，R5 核清终态后可补卖一次，R6 保留 13:30 起的低位下滑判断。',
       'R3 主动卖压和 R6 早段卖压均需要逐笔成交方向，不能从五档挂量推断。'],
     ['G5','隔夜突破','沿用 BDF 第一名，主仓优先。回款确认到账、首笔委托已结束且买点仍有效，主仓才可补买一次。',
-      'G5-R1 不递补第二、第三名，两者的同行核验记录仍不完整。']
+      'G5-R1 未启用。历史同行已补查，盘中只核验第一名和它的五只同行。']
   ];
   function p7Scope(five,expanded){
     var list=p7Rules.map(function(r){
@@ -2070,6 +2070,13 @@
       '<p>F5-4 主仓优先。D4 低吸、G4 转债和 G5 隔夜突破共用账户余额，已成交且到账的资金才能再次使用。</p>'+
       '<p class="pv-caption">以下是 2026 年 12 月 21 日上线配置。已启用表示规则可以参与判断，当日触发和成交以实盘回报为准。</p>'+
       p7Scope(true,true)+
+      '<details class="pv-rules" data-keep="p7-verification" data-p7-verification><summary>完整 P7 · 四组规则仍在验证</summary>'+
+      '<p>12 月 21 日的离线检查未切换交易进程。此处记录验证进度，实时版本以实盘页的进程回报为准。</p>'+
+      '<ul><li><strong>F5-4 · R25</strong><p>复核 147 次主仓决策。实盘仍需连续的 D4 收益和同批亏损记录。</p></li>'+
+      '<li><strong>F5-4 · R33</strong><p>核对 22 组尾盘观察。仍需同一持仓连续两个交易日的封单、同批变动和分段可成交量。</p></li>'+
+      '<li><strong>D4 · R54 / R55</strong><p>重建 1,658 日滚动预测，参考序列止于 11 月 6 日。仍需补齐此后的主仓触发时间和资金到账证据。</p></li>'+
+      '<li><strong>G5 · R1</strong><p>补查 11 个候选日的 22 组同行。新增否决 1 日，当日原成交为零。二、三名的实时行情仍待联合核验。</p></li></ul>'+
+      '<div class="p2-links"><a href="journal.html#p6_p7_full_1221">查看四组规则复核记录</a></div></details>'+
       '<details class="pv-rules" data-keep="p7-data"><summary>G4 如何采集五档和处理缺档</summary>'+
       '<p>新浪为主，腾讯备用，只用同一来源的完整双边五档。新买要求报价未满 4 秒，缺档只在原窗口重查。深市备用量按手换算后，每档保守扣 5 张估算容量。取整误差影响结论时跳过缩量判断。</p>'+
       '<p>11:24、11:28 和 11:29 核对股债报价。买单在途或持仓时，11:29 至午休前、13:00 至 14:30:20 独立采集，目标间隔约 1.5 秒。重复时刻只算一帧。</p>'+
@@ -2084,7 +2091,7 @@
       p7Totals(x.annual,2024,'data-p7-recent')+p7Totals(x.annual,2020,'data-p7-all')+'</tbody></table>'+
       '<p class="pv-caption">净盈利逐年相加，回撤取区间内最大的单年日末回撤。</p>'+
       '<h3>逐年净盈利、收益率和最大回撤</h3>'+p7Table(x.annual,false)+
-      '<p class="pv-caption">转债买卖判断只用五档，成交模拟仍参考历史逐笔。部分早期报价使用代理，G5 递补证据不完整。研究版本 '+esc(x.revision)+'。</p>';
+      '<p class="pv-caption">转债买卖判断只用五档，成交模拟仍参考历史逐笔。部分早期报价使用代理。原回测缺失的 G5 同行记录已另行补查。研究版本 '+esc(x.revision)+'。</p>';
     return html+'<details class="pv-rules" data-keep="p7-archive"><summary>历史对照 · RC1 逐笔研究版</summary>'+
       '<p>原 P7-X5 的 R3、R6 需要转债主动成交方向。两版采用相同年度本金和统计区间。</p>'+
       p7Table(p7Study.previous,true)+'<div class="p2-links"><a href="journal.html#p6_p7_x5_1221">原 X5 研究报告</a></div></details></section>';

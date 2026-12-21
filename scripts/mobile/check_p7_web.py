@@ -143,6 +143,12 @@ def check(browser, folder, width, theme):
         verify('[data-p7-years]')
         assert loc('[data-p7-years] tbody tr').count() == 7
         assert '不能代表受限版' in loc('main').inner_text()
+        loc('[data-p7-verification] summary').click()
+        verify('[data-p7-verification] ul')
+        assert loc('[data-p7-verification] li').count() == 4
+        for label in ('R25','R33','R54','R55','G5','未切换交易进程','新增否决 1 日'):
+            assert label in loc('[data-p7-verification]').inner_text()
+        assert loc('[data-p7-verification] a').get_attribute('href') == 'journal.html#p6_p7_full_1221'
         for part in ('1,819,212', '1,633,234', '11.03%', '10.11%'):
             assert part in loc('[data-p7-recent]').inner_text(), part
         for part in ('2,792,088', '2,496,560', '34.70%', '38.96%'):
@@ -177,6 +183,10 @@ def check(browser, folder, width, theme):
         page.goto(ORIGIN+'journal.html#p6_p7_x5_1221')
         page.wait_for_function("document.querySelector('#report').innerText.includes('p6_p7_x5_1221')")
         verify('#report h2')
+        page.goto(ORIGIN+'journal.html#p6_p7_full_1221')
+        page.wait_for_function("document.querySelector('#report').innerText.includes('p6_p7_full_1221')")
+        assert '2021-12-10' in loc('#report').inner_text()
+        assert '下一步计划' in loc('#report').inner_text()
         print('P7 OK', width, theme, flush=True)
     finally:
         ctx.close()
