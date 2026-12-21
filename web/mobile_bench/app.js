@@ -1336,6 +1336,44 @@
     return {p:p,ledger:matched?x:{},matched:matched,lot:lot,position:position,order:order,verdict:verdict,
       review:review,pending:pending,fresh:fresh,current:current};
   }
+  function g5Coverage(t) {
+    var m=(t.web_p2||{}).g5_market, day=panelDay(t);
+    var labels={diagnostic:'事后回放',precheck:'盘前预检',refs:'竞价复核',review:'开盘复核',bars:'首根五分钟线'};
+    var reasons={halt:'交易所确认全天停牌',st:'ST 排除',quote:'行情缺失或过期',calendar:'停复牌记录未核实',
+      conflict:'多源数据冲突',bar:'首根五分钟线缺失',status:'交易状态待核实'};
+    var empty='<div class="g5-coverage" data-g5-coverage><strong>候选池核验</strong>';
+    if(!m || m.day!==day || day!==bjToday())return empty+plainHint('暂无当日核验记录，不据此判断行情完整。')+'</div>';
+    function valid(code){return typeof code==='string' && /^[036]\d{5}$/.test(code);}
+    function group(rows,skip){
+      return Array.isArray(rows) && rows.length<=m.expected && rows.every(function(r){
+        return Array.isArray(r) && r.length===2 && valid(r[0]) && Object.hasOwnProperty.call(reasons,r[1]) &&
+          (r[1]==='halt'||r[1]==='st')===skip;});
+    }
+    var n=m.expected, at=m.observed_ms;
+    if(!Object.hasOwnProperty.call(labels,m.stage) || !Number.isInteger(n) || n<1 || n>10000 ||
+       !Number.isInteger(at) || at<32400000 || at>=34800000 || !group(m.excluded,true) || !group(m.errors,false) ||
+       m.errors.length+m.excluded.length>n ||
+       new Set(m.errors.concat(m.excluded).map(function(x){return x[0];})).size!==m.errors.length+m.excluded.length ||
+       ![m.retry,m.backup].every(function(a){return Array.isArray(a)&&a.length<=n&&a.every(valid)&&new Set(a).size===a.length;}))
+      return empty+plainHint('核验记录异常，完整性待确认。')+'</div>';
+    var err=m.errors.length, skip=m.excluded.length;
+    var stamp=new Date(at).toISOString().slice(11,19);
+    function symbol(code){return (code[0]==='6'?'沪 ':'深 ')+esc(code);}
+    var items=m.errors.concat(m.excluded).map(function(x){return '<li><b>'+symbol(x[0])+'</b>'+esc(reasons[x[1]])+'</li>';});
+    [m.retry,m.backup].forEach(function(a,i){a.forEach(function(k){
+      items.push('<li><b>'+symbol(k)+'</b>'+(i?'备用源核对':'主源重试恢复')+'</li>');
+    });});
+    var title=m.stage==='diagnostic'?'仅供复盘':m.stage==='precheck'?(err?'预检有缺口':'预检完成'):(err?(m.stage==='bars'?'有缺失记录':'核验未通过'):'本阶段已核验');
+    return '<div class="g5-coverage" data-g5-coverage><strong>'+esc(labels[m.stage])+' · '+stamp+'</strong>'+
+      '<span class="'+(err?'g5-gap':'')+'">'+title+'</span>'+
+      sectionValues([['核验覆盖',(n-err)+' / '+n+' 只'],['已排除',skip+' 只'],['待核实',err+' 只'],
+        ['重试恢复 / 备用源',m.stage==='diagnostic'?'未记录':m.retry.length+' / '+m.backup.length+' 只']])+
+      (items.length?'<details data-keep="g5-market-'+esc(day)+'"><summary>查看代码与处理原因</summary><ul>'+items.join('')+'</ul></details>':'')+
+      (m.stage==='diagnostic'?plainHint('事后重建的候选池，未用于当时交易。正式核验以程序回报为准。'):
+       m.stage==='precheck'?plainHint('预检只作预警，开盘后重新核验。'):
+       err && m.stage==='bars'?plainHint('可能影响首名的缺失会阻止买入，排名结果以程序回报为准。'):
+       err?plainHint('仍有缺口，G5 不按残缺候选池买入。'):plainHint('覆盖含已核实的排除项。六股行情和下单条件另行核验。'))+'</div>';
+  }
   function breakoutPanel(t) {
     if(!p6Active(t.detail||{}))return '';
     var v=breakout(t), p=v.p, x=v.ledger, book=portfolioBooks(t).pieces[3];
@@ -1355,7 +1393,7 @@
       p.status==='no_signal_or_budget'?'信号或可用预算未满足条件，今天不买入。':
       p.status==='incomplete'?'本次核验不完整，暂停发单。':'09:40 核定预算，09:45 前逐笔复核。未成交的卖单不计回款。';
     return '<section class="card p2-focus" data-g5-checks><h2>G5 隔夜突破<small>'+esc(v.verdict)+'</small></h2>'+
-      plainHint(note)+sectionValues(pairs)+plainHint(p.feed_clock==='exchange-s'?'按整秒逐笔成交核验。时间差可能改变信号时跳过买入。':'行情时钟以当日核验为准。')+'</section>';
+      plainHint(note)+g5Coverage(t)+sectionValues(pairs)+plainHint(p.feed_clock==='exchange-s'?'按整秒逐笔成交核验。时间差可能改变信号时跳过买入。':'行情时钟以当日核验为准。')+'</section>';
   }
   function addG5Schedule(rows,t) {
     if(!p6Active(t.detail||{}) || datedPanel(t).trading===false)return;

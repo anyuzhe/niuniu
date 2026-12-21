@@ -246,6 +246,31 @@ def run(browser, args, width, height, theme):
             assert '未核验' in proof and '无在途委托' in proof
             assert '实盘运行中' in text('.p2-title')
             view('p6live')
+            assert '暂无当日核验记录' in proof
+            report = state['web_p2']['g5_market'] = dict(day=DAY,stage='precheck',expected=2301,
+                observed_ms=33510000,excluded=[['603159','halt'],['301073','halt']],errors=[],
+                retry=['601318'],backup=['000001'])
+            assert '预检只作预警' in check5()[1]
+            report.update(stage='review',observed_ms=34204000, errors=[['001234','calendar']])
+            proof = check5()[1]
+            assert '2300 / 2301 只' in proof and '核验未通过' in proof and '09:30:04' in proof
+            loc('[data-g5-coverage] summary').click()
+            content = text('[data-g5-coverage]')
+            for expected in ['深 301073','沪 603159','交易所确认全天停牌','停复牌记录未核实','主源重试恢复','备用源核对']:
+                assert expected in content
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            report.update(stage='bars',errors=[],observed_ms=34534000)
+            assert '本阶段已核验' in check5()[1]
+            report.update(errors=[['<svg/onload=alert()>','quote']])
+            assert '核验记录异常' in check5()[1]
+            report.update(stage='diagnostic',errors=[])
+            assert '未用于当时交易' in check5()[1]
+            report.update(stage='bars',errors=[['002002','bar']])
+            assert '可能影响首名' in check5()[1]
+            report.update(day='2001-01-01',errors=[])
+            assert '暂无当日核验记录' in check5()[1]
+            del state['web_p2']['g5_market']
+
             b.update(status='reserved', feed='verified', history='verified', rank='confirmed', first='600001')
             x.update(code='600001', bought=DAY, ceiling='50000', debit='0')
             card, proof = check5()
