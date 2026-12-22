@@ -47,7 +47,8 @@ def snapshots(zipped, rows=11000):
 
 
 class Site:
-    def __init__(self, web, files, rate=0, delay=0.0):
+    def __init__(self, web, files, rate=0, delay=0.0, headers=None):
+        self.headers, self.status = headers or {}, lambda t: None      # extra response headers, live receipt edits
         self.web, self.files, self.rate, self.delay = Path(web), files, rate, delay
         self.log, self.mode, self.lock = [], {}, threading.Lock()
         site = self
@@ -66,7 +67,9 @@ class Site:
                     return self.connection.close()
                 time.sleep(site.delay)
                 if name == 'api/trade/status':
-                    body, tag = json.dumps(receipt()).encode(), None
+                    state = receipt()
+                    site.status(state)
+                    body = json.dumps(state).encode()
                 elif name in site.files:
                     body = site.files[name]
                 elif (site.web / name).is_file() and '..' not in name:
@@ -91,6 +94,8 @@ class Site:
                 self.send_header('Cache-Control', 'no-cache' if tag else 'private, no-store')
                 if tag:
                     self.send_header('ETag', tag)
+                for key, value in site.headers.items():
+                    self.send_header(key, value)
                 self.end_headers()
                 try:
                     if how == 'stall':

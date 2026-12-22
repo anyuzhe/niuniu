@@ -1,0 +1,19 @@
+/* 电脑版研究日志：目录、正文、本篇目录三栏 */
+.bar>div,main{width:min(1720px,100%)}
+#journal{grid-template-columns:340px minmax(0,1fr) 230px}
+#pc-links{display:flex;gap:2px;margin-left:8px;overflow:auto;scrollbar-width:none}
+#pc-links a{color:var(--muted);white-space:nowrap}
+#pc-links a:hover{color:var(--brand)}
+#pc-print{margin-left:auto;color:var(--muted);white-space:nowrap}
+#lock{margin-left:0;white-space:nowrap}
+h1{white-space:nowrap}
+#pc-toc{position:sticky;top:calc(var(--bar) + 16px);max-height:calc(100dvh - var(--bar) - 32px);overflow:auto;display:flex;flex-direction:column}
+#pc-toc[hidden]{display:none}
+#pc-toc b{font-size:.82rem;color:var(--muted);padding:6px 12px}
+#pc-toc button{justify-content:flex-start;text-align:left;min-height:0;padding:6px 12px;border-radius:0 6px 6px 0;border-left:2px solid var(--line);font-size:.86rem;font-weight:450;line-height:1.45;color:var(--ink);flex:none}
+#pc-toc button.h4{padding-left:24px;color:var(--muted)}
+#pc-toc button[aria-current]{border-color:var(--brand);color:var(--brand);background:var(--tint)}
+article>p,article>ul,article>ol,article>blockquote{max-width:86ch}
+@media(max-width:1320px){#journal{grid-template-columns:320px minmax(0,1fr)}#pc-toc{display:none}}
+@media(max-width:820px){#pc-links,#pc-print{display:none}#journal{display:block}#lock{margin-left:auto}}
+@media print{#pc-toc,#pc-links,#pc-print{display:none!important}}

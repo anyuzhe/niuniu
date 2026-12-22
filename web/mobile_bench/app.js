@@ -6,6 +6,7 @@
   var LS_PASS = 'niuniu_mobile_pass';
   var LS_PREF = 'niuniu_mobile_pref';
   var app = document.getElementById('app');
+  var shell = window.niuniuShell || null;     // 电脑版外壳（web/pc_bench/pc.js）；手机版没有
 
   var state = {
     phase: 'loading', snap: null, env: null, error: '', tab: 'today', loadedAt: 0,
@@ -2971,15 +2972,16 @@
     return liveTrade.pending;
   }
   function watchingLive(){
-    return state.phase==='ready' && (state.tab==='live' || (state.tab==='today' && todayMode==='live'));
+    return state.phase==='ready' && (state.tab==='live' || !!(shell && shell.live(state.tab)) || (state.tab==='today' && todayMode==='live'));
   }
   function updateLiveRegion() {
     var region = app.querySelector('[data-live-region]');
     if (!region || !liveTrade.loaded) return;
-    renderAfterUpdate(function () { region.innerHTML = state.tab === 'today' ? homeStatus() : viewLivePage(state.snap);var chooser=app.querySelector('.section-picker');if(chooser)chooser.remove();sectionPicker(); });
+    renderAfterUpdate(function () { region.innerHTML = state.tab === 'today' ? homeStatus() : shell && shell.live(state.tab) ? shell.liveView(state.snap) : viewLivePage(state.snap);var chooser=app.querySelector('.section-picker');if(chooser)chooser.remove();sectionPicker(); });
     var note=document.getElementById('live-announcement'), t=liveTrade.data;
     var msg=liveTrade.error?'实盘查询失败':(t && hasBondPanel(t.detail)?portfolioName(t.detail)+' '+panelState(t).text+'，主仓 '+mainVerdict(t)+'，G4 '+bondState(t)+(p6Active(t.detail)?'，G5 '+breakout(t).verdict:''):'');
     if(note && msg!==note.textContent) note.textContent=msg;
+    if(shell) shell.after();
   }
 
   function viewLivePage(s) {
@@ -3865,7 +3867,7 @@ return html;
   var pendingResearchLink=location.hash, listPosition=null;
   function rememberRoute(){
     var destination=state.tab==='strategies' ? (state.detail || (strategyView==='returns'?'returns':'strategies')) :
-      (state.tab==='live'?'live':'tab-'+state.tab);
+      (state.tab==='live'?'live':shell && shell.has(state.tab)?state.tab:'tab-'+state.tab);
     var hash='#'+encodeURIComponent(destination);
     if(location.hash!==hash)history.pushState(null,'',hash);
   }
@@ -3879,6 +3881,7 @@ return html;
     if(!pendingResearchLink)return;
     var id;try{id=decodeURIComponent(pendingResearchLink.slice(1));}catch(e){id='';}
     pendingResearchLink='';
+    if(shell && shell.has(id)){state.tab=id;state.detail=null;return;}
     if(id==='live'||['tab-today','tab-holdings','tab-market'].includes(id)){
       state.tab=id==='live'?'live':id.slice(4);state.detail=null;if(watchingLive())liveTrade.loaded=false;return;
     }
@@ -3895,6 +3898,10 @@ return html;
     if(state.snap){state.stock=null;render();savePref();restoreList();}
   });
   function render() {
+    draw();
+    if (shell) shell.after();
+  }
+  function draw() {
     chartTipHide();
     chartReaders.length = 0;
     if (state.phase === 'loading') { app.innerHTML = '<div class="center">正在下载并解密…</div>'; return; }
@@ -3916,13 +3923,15 @@ return html;
     var s = state.snap;
     handleResearchLink(s);
     if (OLD_TAB[state.tab]) state.tab = OLD_TAB[state.tab];
-    if (!TABS.some(function (t) { return t[0] === state.tab; })) state.tab = 'today';
+    var extra = !!shell && shell.has(state.tab);
+    if (!extra && !TABS.some(function (t) { return t[0] === state.tab; })) state.tab = shell ? shell.home : 'today';
+    extra = !!shell && shell.has(state.tab);
     var inDetail = state.tab === 'strategies' && !!state.detail;
-    var needsHistory=s.history_iv && (state.stock || (inDetail && !['P1','G1','P2','P5','P6','P7','G4','f-catalog'].includes(state.detail)));
+    var needsHistory=s.history_iv && (state.stock || (extra && shell.needsHistory(state.tab)) || (inDetail && !['P1','G1','P2','P5','P6','P7','G4','f-catalog'].includes(state.detail)));
     if(needsHistory) loadHistory(s);
     var historyMessage=historyFailure===s ? '<p>历史数据暂时无法读取。</p><button class="btn" data-retry-history>重试历史数据</button>' : '<p>正在读取历史数据…</p>';
     if(needsHistory && state.stock) historyMessage+='<button class="btn" data-close-history>返回</button>';
-    var body = needsHistory ? '<section class="card" role="status">'+historyMessage+'</section>' : state.tab === 'today' ? viewToday(s) : state.tab === 'live' ? '<div data-live-region>' + viewLivePage(s) + '</div>' : state.tab === 'strategies' ? (inDetail ? (['P5','P6','P7'].includes(state.detail)?'':detailOverview(s,state.detail)+recentTrades(s,state.detail)+returnSourceCard(s,state.detail))+viewDetail(s, state.detail) : viewStrategies(s)) :
+    var body = needsHistory ? '<section class="card" role="status">'+historyMessage+'</section>' : extra ? shell.view(state.tab, s) : state.tab === 'today' ? viewToday(s) : state.tab === 'live' ? '<div data-live-region>' + viewLivePage(s) + '</div>' : state.tab === 'strategies' ? (inDetail ? (['P5','P6','P7'].includes(state.detail)?'':detailOverview(s,state.detail)+recentTrades(s,state.detail)+returnSourceCard(s,state.detail))+viewDetail(s, state.detail) : viewStrategies(s)) :
       state.tab === 'holdings' ? viewHoldings(s) : viewOverview(s);
     inDetail = state.tab === 'strategies' && !!state.detail;          // viewDetail 遇到不认识的会退回列表
     var fr = freshness(s).filter(function (b) { return b.k !== 'ok' || state.tab === 'holdings'; })     // 「今天」的抬头已经写了日期，绿色那条不重复
@@ -3931,7 +3940,7 @@ return html;
     if(watchingLive())fr=state.offline?'<div class="banner warn">研究快照来自离线缓存。实盘状态单独联网核实。</div>':'';
     var head = inDetail ?
       '<header class="top detail"><button class="btn back" data-back="1" aria-label="回到策略列表">‹ 策略</button><h1>' + esc(detailTitle(s, state.detail)) + '</h1><button class="btn" id="refresh">刷新</button></header>' :
-      '<header class="top"><div><h1>' + esc(({ today: '牛牛策略', live: '实盘', strategies: '策略', holdings: '持仓', market: '市场' })[state.tab]) + '</h1><div class="sub">' + (state.tab==='live'?'北京时间':'研究快照 '+esc(dt(s.generated_at))) + ' · 只读</div></div><button class="btn" id="refresh">刷新</button></header>';
+      '<header class="top"><div><h1>' + esc(({ today: '牛牛策略', live: '实盘', strategies: '策略', holdings: '持仓', market: '市场' })[state.tab] || shell.title(state.tab)) + '</h1><div class="sub">' + (state.tab==='live'?'北京时间':'研究快照 '+esc(dt(s.generated_at))) + ' · 只读</div></div><button class="btn" id="refresh">刷新</button></header>';
     if(s.f_catalog && (!inDetail || state.detail!=='f-catalog')) head=head.replace('<button class="btn" id="refresh">','<button class="btn" data-open="f-catalog">查代号</button><button class="btn" id="refresh">');
     if (!inDetail && (state.tab === 'today' || state.tab === 'strategies')) {
       body = '<a class="journal-link" href="journal.html"><b>研究日志</b><span>查策略、试验与回测详情　›</span></a>' + body;
@@ -4226,5 +4235,16 @@ return html;
     else if (state.phase === 'ready' && state.offline) refreshPage();
   });
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(function () { /* 没有也能用，只是没有离线外壳 */ });
+  if (shell) shell.attach({
+    app: app, state: state, render: render, load: load, refresh: refreshPage, loadHistory: loadHistory, toast: toast,
+    esc: esc, num: num, pct: pct, pctc: pctc, money: money, short: short, md: md, wd: wd, dt: dt, isNum: isNum, xmult: xmult, ma: ma,
+    freshness: freshness, tabs: TABS, followed: followed, readers: chartReaders, tipShow: chartTipShow, tipHide: chartTipHide,
+    directory: strategyDirectory, rows: researchRows, label: accountLabel, basis: commonBasis, period: commonPeriod, findable: searchable,
+    entries: formulaEntries, fetchLive: fetchLiveTrade, updateLive: updateLiveRegion, live: function () { return liveTrade; },
+    liveStrip: liveStrip, summary: p2Summary, contracts: contractCard, schedule: scheduleCard, hasBoard: function (t) { return hasBondPanel(t.detail); },
+    panel: panelState, name: function (t) { return portfolioName(t.detail); }, main: mainVerdict, bond: bondState,
+    breakout: function (t) { return p6Active(t.detail) ? breakout(t).verdict : ''; }, dip: function (t) { return dipDecision(t.detail || {}).label; },
+    go: function (tab, detail) { state.stock = null; state.tab = tab; state.detail = detail || null; if (watchingLive()) liveTrade.loaded = false; rememberRoute(); savePref(); render(); window.scrollTo(0, 0); }
+  });
   load();
 })();
