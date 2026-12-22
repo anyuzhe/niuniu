@@ -215,6 +215,10 @@ def check(browser, folder, width, theme):
         verify('[data-p7-years]')
         assert loc('[data-p7-years] tbody tr').count() == 7
         assert '不能代表受限版' in loc('main').inner_text()
+        release = loc('[data-p7-release]').inner_text()
+        assert all(v in release for v in ('到账满九成', '整批结清', '尚未经过真实换仓'))
+        assert loc('[data-p7-release] a').get_attribute('href') == 'journal.html#p7_d4fast_1222'
+        assert all(v in loc('[data-p7-drawdown]').inner_text() for v in ('45.64%', '50.28%'))
         loc('[data-p7-verification] summary').click()
         verify('[data-p7-verification] ul')
         assert loc('[data-p7-verification] li').count() == 4
@@ -273,6 +277,9 @@ def check(browser, folder, width, theme):
         page.wait_for_function("document.querySelector('#report h2')?.innerText.includes('回款区间与盘中验收')")
         assert '下一步计划' in loc('#report').inner_text()
         assert '22.42%' in loc('#report').inner_text() and '26.25%' in loc('#report').inner_text()
+        page.goto(ORIGIN+'journal.html#p7_d4fast_1222')
+        page.wait_for_function("document.querySelector('#report h2')?.innerText.includes('D4 清得更快')")
+        assert '到账多少再放行' in loc('#report').inner_text()
         assert not errors, errors
         print('P7 OK', width, theme, flush=True)
     finally:

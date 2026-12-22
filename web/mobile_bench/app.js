@@ -2151,6 +2151,12 @@
       '<p class="pv-caption">以下为完整 P7 的 16 项规则。实盘页按当日运行回执区分完整 P7 和受限版。每次操作单独核验，缺少必要数据时跳过该操作。</p>'+
       p7Scope(true,true,true)+
       '<p class="pv-caption">运行架构将四个策略的信号计算分开。F5-4 优先检查买点，执行程序统一核对可用资金、在途委托和回款。各进程状态以实盘卡片为准，计算耗时不含券商成交时间。</p>'+
+      '<details class="pv-rules" data-keep="p7-release" data-p7-release open><summary>D4 清仓 · 到账满九成先放行主仓</summary>'+
+      '<p>12 月 22 日 23:23 起，D4 卖出到账满九成，主仓即可用已到账的资金买入，不再等最后一笔尾单。余下卖单继续核对。</p>'+
+      '<ul><li><strong>不放行</strong><p>任何一笔卖单状态不明、持仓对不上，或钱没有进入可用资金，仍等整批结清。G4、G5 有未决事项时也不放行。</p></li>'+
+      '<li><strong>半仓日</strong><p>沿用原规则，等整批结清。</p></li>'+
+      '<li><strong>待验证</strong><p>上线时 D4 空仓，尚未经过真实换仓。历史测算的好处集中在 D4 卖不动的日子，正常成交时几乎没有差别，未通过登记标准。</p></li></ul>'+
+      '<div class="p2-links"><a href="journal.html#p7_d4fast_1222">查看测算与局限</a></div></details>'+
       '<details class="pv-rules" data-keep="p7-verification" data-p7-verification><summary>完整 P7 · 执行测试与盘中验证</summary>'+
       '<p>12 月 22 日离线回放已复核。尚无持仓或未触发信号时，相关实盘路径仍待验证。当前版本请看实盘页。</p>'+
       '<ul><li><strong>F5-4 · R25</strong><p>已核对 147 次主仓决策和最近 6 个收盘点。D4 同期空仓，首买和补买共用限额。</p></li>'+
@@ -2171,6 +2177,7 @@
       '<h3>净盈利合计与最深年度回撤</h3><table class="pv-table p7-years"><thead><tr><th scope="col">区间</th><th scope="col">普通成交</th><th scope="col">压力成交</th></tr></thead><tbody>'+
       p7Totals(x.annual,2024,'data-p7-recent')+p7Totals(x.annual,2020,'data-p7-all')+'</tbody></table>'+
       '<p class="pv-caption">净盈利逐年相加，回撤取区间内最大的单年日末回撤。</p>'+
+      '<p class="banner warn" data-p7-drawdown>表中假设 D4 清仓分片慢慢卖。改按实盘一次报完的方式回放，2020 年起普通成交最大回撤为 45.64%，压力成交为 50.28%，表中数字偏低。</p>'+
       '<h3>逐年净盈利、收益率和最大回撤</h3>'+p7Table(x.annual,false)+
       '<p class="pv-caption">转债买卖判断只用五档，成交模拟仍参考历史逐笔。部分早期报价使用代理。原回测缺失的 G5 同行记录已另行补查。研究版本 '+esc(x.revision)+'。</p>';
     return html+'<details class="pv-rules" data-keep="p7-archive"><summary>历史对照 · RC1 逐笔研究版</summary>'+
