@@ -94,20 +94,45 @@
     }
   }
 
-  // ------------------------------------------------------------------ 可取消的 fetch（15s 超时）
-  function abortableFetch(url, timeoutMs, options) {
-    return new Promise(function (resolve, reject) {
-      var ctrl = new AbortController();
-      var timer = setTimeout(function () { ctrl.abort(); reject(new Error('timeout')); }, timeoutMs == null ? 15000 : timeoutMs);
-      fetch(url, Object.assign({ signal: ctrl.signal, cache: 'no-store' }, options || {}))
-        .then(function (r) { clearTimeout(timer); resolve(r); })
-        .catch(function (e) { clearTimeout(timer); if (e.name === 'AbortError') reject(new Error('timeout')); else reject(e); });
-    });
+  // ------------------------------------------------------------------ 可取消的 fetch
+  // 限时按“多久没有收到新数据”算：慢网能下完，中途断流也不会一直转圈。
+  // 默认 no-cache：每次都向服务器核对，内容没变就用本机那份（304），不重复下载。
+  async function abortableFetch(url, timeoutMs, options, onBytes) {
+    var ctrl = new AbortController(), timer, stalled = false;
+    function arm() {
+      clearTimeout(timer);
+      timer = setTimeout(function () { stalled = true; ctrl.abort(); }, timeoutMs == null ? 15000 : timeoutMs);
+    }
+    arm();
+    try {
+      var r = await fetch(url, Object.assign({ signal: ctrl.signal, cache: 'no-cache' }, options || {}));
+      if (!r.body || !r.body.getReader) return r;
+      var reader = r.body.getReader(), parts = [], got = 0;
+      for (;;) {
+        arm();
+        var step = await reader.read();
+        if (step.done) break;
+        parts.push(step.value); got += step.value.length;
+        if (onBytes) onBytes(got);
+      }
+      return new Response(new Blob(parts), { status: r.status, statusText: r.statusText, headers: r.headers });
+    } catch (e) {
+      throw stalled || e.name === 'AbortError' ? new Error('timeout') : e;
+    } finally {
+      clearTimeout(timer);
+    }
   }
+  function loadingText(text) {
+    var line = document.querySelector('#nn-loading div:last-child');
+    if (line) line.textContent = text;
+  }
+  function showBytes(n) { loadingText('正在下载 ' + (n / 1048576).toFixed(1) + ' MB…'); }
 
   // ------------------------------------------------------------------ 解密
+  // 信封带 zip 字段时，明文是先压缩再加密的
+  var CAN_UNZIP = typeof DecompressionStream === 'function';
   function decrypt(env, pass) {
-    if (!env || env.format !== ENVELOPE_FORMAT) return Promise.reject(new Error('数据格式不认识'));
+    if (!env || env.format !== ENVELOPE_FORMAT || (env.zip != null && env.zip !== 'gzip')) return Promise.reject(new Error('数据格式不认识'));
     if (!window.crypto || !crypto.subtle) return Promise.reject(new Error('浏览器不支持加密接口（需要 https 打开）'));
     var enc = new TextEncoder();
     return crypto.subtle.importKey('raw', enc.encode(pass), 'PBKDF2', false, ['deriveKey'])
@@ -119,7 +144,11 @@
         return crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64(env.iv), additionalData: enc.encode(ENVELOPE_FORMAT) }, key, b64(env.ct));
       })
       .then(function (plain) {
-        var snap = JSON.parse(new TextDecoder().decode(plain));
+        if (!env.zip) return JSON.parse(new TextDecoder().decode(plain));
+        if (!CAN_UNZIP) throw new Error('浏览器版本太旧，请更新系统后再打开');
+        return new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream('gzip'))).json();
+      })
+      .then(function (snap) {
         if (snap.format !== SNAPSHOT_FORMAT) throw new Error('快照版本不认识，请刷新页面');
         return snap;
       });
@@ -128,7 +157,7 @@
   function classifyError(e) {
     var msg = String(e && e.message || e || '');
     if (msg === 'timeout') return { kind: 'timeout', text: '下载超时，请检查网络后重试' };
-    if (/failed to fetch|net::|NetworkError|Failed to execute 'fetch'/.test(msg)) return { kind: 'network', text: '网络不可用，请检查网络后重试' };
+    if (/failed to fetch|load failed|connection was lost|appears to be offline|net::|NetworkError|Failed to execute 'fetch'/i.test(msg)) return { kind: 'network', text: '网络不可用，请检查网络后重试' };
     if (/OperationError|口令不对/.test(msg)) return { kind: 'pass', text: '口令不对' };
     if (/数据格式不认识|快照版本不认识/.test(msg)) return { kind: 'format', text: msg };
     return { kind: 'other', text: msg || String(e) };
@@ -154,19 +183,19 @@
   }
 
   async function firstSnapshot(){
-    try {
-      var response=await abortableFetch('home.json?ts='+Date.now(),15000);
+    if(CAN_UNZIP) try {
+      var response=await abortableFetch('home.json',15000,null,showBytes);
       if(response.status!==404) return response;
     } catch (error) {
       // An older offline installation may only have cached the full snapshot.
     }
-    return abortableFetch('data.json?ts='+Date.now(),15000);
+    return abortableFetch('data.json',15000,null,showBytes);
   }
   var historyLoad=null, historyFailure=null;
   function loadHistory(s){
     if(historyLoad===s || historyFailure===s) return;
     historyLoad=s;
-    abortableFetch('research.json?ts='+Date.now(),15000).then(async function(r){
+    abortableFetch('research.json',15000).then(async function(r){
       if(!r.ok) throw new Error('HTTP '+r.status);
       var env=await r.json();
       if(env.iv!==s.history_iv && r.headers.get('x-sw-cache')==='true') throw new Error('离线版本不匹配');
@@ -245,6 +274,7 @@
       });
     return read.then(function (env) {
         state.env = env;
+        loadingText('正在解密…');
         var pass = passFromUser || ls(true, LS_PASS);
         if (!pass) { state.phase = 'locked'; state.error = ''; setLoading(false); render(); return null; }
         return decrypt(env, pass).then(function (snap) {
@@ -1936,7 +1966,7 @@
     var owner=p5Study;
     if(owner.loading || owner.data || owner.failed)return;
     owner.loading=true;
-    abortableFetch('p5-study.json',15000,{credentials:'omit',redirect:'error',cache:'no-store'})
+    abortableFetch('p5-study.json',15000,{credentials:'omit',redirect:'error'})
       .then(async function(r){
         if(!r.ok)throw new Error('status');
         owner.offline=r.headers.get('x-sw-cache')==='true';
@@ -2022,7 +2052,7 @@
     var owner=p6Study;
     if(owner.loading||owner.failed||owner.data)return;
     owner.loading=true;
-    abortableFetch('p6-study.json',15000,{credentials:'omit',redirect:'error',cache:'no-store'})
+    abortableFetch('p6-study.json',15000,{credentials:'omit',redirect:'error'})
       .then(async function(r){
         if(!r.ok)throw new Error('missing');
         owner.offline=r.headers.get('x-sw-cache')==='true';
@@ -2101,7 +2131,7 @@
     var owner=p7Study;
     if(owner.loading||owner.failed||owner.data)return;
     owner.loading=true;
-    abortableFetch('p7-study.json',15000,{credentials:'omit',redirect:'error',cache:'no-store'})
+    abortableFetch('p7-study.json',15000,{credentials:'omit',redirect:'error'})
       .then(async function(r){
         if(!r.ok)throw new Error('missing');
         owner.offline=r.headers.get('x-sw-cache')==='true';
@@ -2191,7 +2221,7 @@
   }
 
   var p2Catalog={
-    P7:{shortName:'P7 · 五档组合',family:'实盘组合',formula:'P7 · F5-4 ＋ D4 ＋ G4 ＋ G5',rule:'四策略共享资金。查看实盘启用范围和五档研究版逐年回测。',rulesTitle:'P7 组合规则'},
+    P7:{shortName:'五档组合',family:'实盘组合',formula:'P7 · F5-4 ＋ D4 ＋ G4 ＋ G5',rule:'四策略共享资金。查看实盘启用范围和五档研究版逐年回测。',rulesTitle:'P7 组合规则'},
     P6:{shortName:'B · 主仓保护与隔夜突破',family:'实盘组合',formula:'P5 ＋ F5-4-R17 ＋ D4-R4 ＋ G5-BDF',rule:'主仓分档补卖，低吸提前兑现，隔夜突破按闲钱分配。',rulesTitle:'P6 B 组合规则'},
     P5:{shortName:'分批建仓',family:'实盘组合',formula:'F5-4 ＋ D4 ＋ G4',rule:'主仓优先，D4 分批建仓，G4 使用已核实的闲置资金。',rulesTitle:'P5 组合规则'},
     P2:{shortName:'股票与转债共用账户',family:'实盘组合',formula:'F7-7 ＋ G4',rule:'F5-4 与 D4 优先，G4 使用已核实的闲置资金。',rulesTitle:'P2 组合规则'},
@@ -2933,7 +2963,7 @@
     }
     var owner = liveTrade;
     if (liveTrade.pending) return liveTrade.pending;
-    liveTrade.pending = abortableFetch('/api/trade/status', 15000, {credentials:'omit', redirect:'error', headers:{Authorization:'Basic ' + btoa('site-reader:' + access)}})
+    liveTrade.pending = abortableFetch('/api/trade/status', 15000, {cache:'no-store', credentials:'omit', redirect:'error', headers:{Authorization:'Basic ' + btoa('site-reader:' + access)}})
       .then(function (r) { if (r.status===401 || r.status===403) { throw new Error('站点只读权限已更新，请刷新网页'); } if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
       .then(function (d) { if(owner!==liveTrade)return; if (!d || Array.isArray(d) || typeof d!=='object' || typeof d.running!=='boolean') throw new Error('实盘回报格式异常'); liveTrade.loaded = true; liveTrade.data = d; liveTrade.receivedAt = new Date().toISOString(); liveTrade.error = ''; })
       .catch(function (e) { if(owner!==liveTrade)return; liveTrade.loaded = true; liveTrade.data = null; liveTrade.error = String(e.message || e); })
@@ -4189,6 +4219,11 @@ return html;
   document.addEventListener('visibilitychange', function () {
     if (!document.hidden && state.phase === 'ready' && Date.now() - state.loadedAt > 10 * 60 * 1000) refreshPage();
     else if (!document.hidden && watchingLive() && !liveTrade.pending) fetchLiveTrade().then(updateLiveRegion);
+  });
+  // 断网时显示的是旧快照，网络恢复后自动补一次
+  window.addEventListener('online', function () {
+    if (state.phase === 'error') load();
+    else if (state.phase === 'ready' && state.offline) refreshPage();
   });
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(function () { /* 没有也能用，只是没有离线外壳 */ });
   load();

@@ -10,8 +10,8 @@ const server=http.createServer((req,res)=>{
  res.end(fs.readFileSync(path.join(dir,f)));
 });
 const profile=fs.mkdtempSync(path.join(os.tmpdir(),'journal-offscreen-'));
-const chromium=process.env.CHROME||process.env.HOME+'/Library/Caches/ms-playwright/chromium_headless_shell-1234/chrome-headless-shell-mac-arm64/chrome-headless-shell';
-const p=cp.spawn(chromium,['--headless','--remote-debugging-pipe','--disable-background-networking','--disable-component-update','--no-first-run','--disable-sync','--user-data-dir='+profile,'about:blank'],{stdio:['ignore','ignore','ignore','pipe','pipe']});
+const chromium=process.env.CHROME||process.env.CHROME_BIN||process.env.HOME+'/Library/Caches/ms-playwright/chromium_headless_shell-1234/chrome-headless-shell-mac-arm64/chrome-headless-shell';
+const p=cp.spawn(chromium,['--headless','--disable-ipc-flooding-protection','--remote-debugging-pipe','--disable-background-networking','--disable-component-update','--no-first-run','--disable-sync','--user-data-dir='+profile,'about:blank'],{stdio:['ignore','ignore','ignore','pipe','pipe']});
 let i=0,msg='',wait=new Map(),errors=[];
 p.stdio[4].setEncoding('utf8');
 p.stdio[4].on('data',buf=>{let parts=(msg+buf).split('\0');msg=parts.pop();for(let part of parts){let s=JSON.parse(part);if(s.method==='Runtime.exceptionThrown')errors.push(s.params.exceptionDetails.text);if(wait.has(s.id)){(wait.get(s.id))(s);wait.delete(s.id);}}});
@@ -40,7 +40,7 @@ for(let [width,height,theme] of [[320,640,'dark'],[390,844,'light'],[768,1024,'d
  await q('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
  await q('Emulation.setEmulatedMedia',{media:'screen',features:[{name:'prefers-color-scheme',value:theme}]});
  await js("document.querySelector('#clear').click()");
- const find=v=>js("document.querySelector('#query').value="+JSON.stringify(v)+";document.querySelector('#query').dispatchEvent(new Event('input'))");
+ const find=v=>js("document.querySelector('#query').value="+JSON.stringify(v)+";document.querySelector('#query').dispatchEvent(new Event('input'))").then(()=>pause(250));
  await find('无效搜索词000no');
  assert.equal(await js('document.querySelectorAll(".entry").length'),0);
  await find('D4-R35');

@@ -10,7 +10,7 @@
   };
   const KEY = 'niuniu_mobile_pass', FORMAT = 'niuniu-mobile-envelope-v1';
   const mobile = matchMedia('(max-width:820px)');
-  let payload, envelope, filtered = [], current, listScroll = 0;
+  let payload, envelope, filtered = [], current, listScroll = 0, offline = false;
   const from64 = value => Uint8Array.from(atob(value), c => c.charCodeAt(0));
   const attr = (node, key, val) => {node.setAttribute(key, val); return node;};
   const title = row => row.docs[0].title;
@@ -19,7 +19,7 @@
   const fold = text => text.toLowerCase().normalize('NFKC').replace(/[\s\-－—]/g,'');
   function excerpt(row) {
     const lines = row.docs[0].text.split('\n').map(x=>x.trim()).filter(x=>x.length>22 && !/^(#|\||!|```|20\d\d[ .年-])/.test(x));
-    return tidy(lines[0] || row.docs[0].text).slice(0,135);
+    return tidy((lines[0] || row.docs[0].text).replace(/^>\s*/,'')).slice(0,135);
   }
   function inline(node, line, term) {
     const text = line.replace(/!?\[([^\]]+)\]\(([^)]*)\)/g, (_,a,b)=>a+(b.endsWith('.csv')?'（'+b.split('/').pop()+'）':''));
@@ -147,6 +147,7 @@
   function filter(clearHash=true) {
     if(!payload)return;
     const group=$('group').value,day=$('day').value,term=fold($('query').value);
+    if(term)index();
     if(clearHash && location.hash)history.replaceState(null,'',location.pathname+location.search);
     filtered=payload.items.filter(r=>(!group||group===r.group)&&(!day||day===stamp(r))&&(!term||r.search.includes(term)));
     $('count').textContent=filtered.length+' / '+payload.items.length+' 篇';
@@ -165,16 +166,19 @@
     list.scrollTop=0;route(!clearHash && !!location.hash);
     if(clearHash && !mobile.matches)scrollTo(0,0);
   }
+  // 全文索引要扫几百万字，第一次搜索时才建
+  function index() {
+    for (const r of payload.items) r.search ??= fold([r.id,r.group,r.date,...r.docs.flatMap(d=>[d.title,d.text,d.sha])].join(' '));
+  }
   function mount(data) {
     if (data.format!=='niuniu-research-journal-v1'||!data.items?.length||data.items.reduce((n,r)=>n+r.docs.length,0)!==data.count) throw Error();
     payload=data;
     for (const r of data.items) {
       r.brief=excerpt(r);
-      r.search=fold([r.id,r.group,r.date,...r.docs.flatMap(d=>[d.title,d.text,d.sha])].join(' '));
     }
     for(const s of new Set(data.items.map(r=>r.group))) $('group').add(new Option(s,s));
     for(const d of new Set(data.items.map(stamp))) $('day').add(new Option(d,d));
-    $('foot').textContent=data.count+' 份文档 · 归档至 '+data.generated_at.slice(0,10)+' · '+data.revision;
+    $('foot').textContent=(offline?'离线缓存 · ':'')+data.count+' 份文档 · 归档至 '+data.generated_at.slice(0,10)+' · '+data.revision;
     $('journal').hidden=false;$('lock').hidden=false;$('gate').hidden=true;
     filter(false);
   }
@@ -185,7 +189,10 @@
       const secret=await crypto.subtle.importKey('raw',enc.encode(pass),'PBKDF2',false,['deriveKey']);
       const key=await crypto.subtle.deriveKey({name:'PBKDF2',salt:from64(envelope.salt),iterations:envelope.iterations,hash:'SHA-256'},secret,{name:'AES-GCM',length:256},false,['decrypt']);
       const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:from64(envelope.iv),additionalData:enc.encode(FORMAT)},key,from64(envelope.ct));
-      mount(JSON.parse(new TextDecoder().decode(plain)));
+      const text=envelope.zip
+        ? await new Response(new Blob([plain]).stream().pipeThrough(new DecompressionStream('gzip'))).text()
+        : new TextDecoder().decode(plain);
+      mount(JSON.parse(text));
     } catch (_) {
       $('message').textContent='解密失败，请检查口令或重新加载日志。';$('retry').hidden=false;
       $('unlock').hidden=false;$('pass').focus();
@@ -195,13 +202,26 @@
     $('message').textContent='正在加载加密日志…';$('retry').hidden=true;$('unlock').hidden=true;
     if(!window.crypto?.subtle){$('message').textContent='请使用 HTTPS 和支持本机解密的浏览器。';return;}
     try {
-      const ctrl=new AbortController(), timer=setTimeout(()=>ctrl.abort(),20000);
+      // 20 秒收不到新数据才算失败，慢网可以慢慢下完
+      const ctrl=new AbortController();
+      let timer;
+      const arm=()=>{clearTimeout(timer);timer=setTimeout(()=>ctrl.abort(),20000);};
+      arm();
       try {
-        const r=await fetch('journal.json',{cache:'no-store',signal:ctrl.signal});
+        const r=await fetch('journal.json',{cache:'no-cache',signal:ctrl.signal});
         if (!r.ok) throw Error();
-        envelope=await r.json();
+        offline=r.headers.get('x-sw-cache')==='true';
+        const reader=r.body.getReader(), parts=[];
+        for (let got=0;;) {
+          arm();
+          const {done,value}=await reader.read();
+          if (done) break;
+          parts.push(value);got+=value.length;
+          $('message').textContent='正在下载日志 '+(got/1048576).toFixed(1)+' MB…';
+        }
+        envelope=JSON.parse(await new Blob(parts).text());
       } finally {clearTimeout(timer);}
-      if (envelope.format!==FORMAT || envelope.kdf!=='PBKDF2-SHA256'||envelope.iterations!==300000) throw Error();
+      if (![undefined,'gzip'].includes(envelope.zip) || envelope.format!==FORMAT || envelope.kdf!=='PBKDF2-SHA256'||envelope.iterations!==300000) throw Error();
     } catch (_) {
       $('message').textContent='日志下载失败或版本不兼容，请稍后重试。';$('retry').hidden=false;return;
     }
@@ -220,7 +240,14 @@
   addEventListener('storage',e=>{if(payload && (!e.key||e.key===KEY))location.reload();});
   addEventListener('pageshow',e=>{if(e.persisted)location.reload();});
   $('clear').onclick=()=>{for(const id of ['group','day','query'])$(id).value='';filter();$('query').focus();};
-  $('query').oninput=()=>filter();$('group').onchange=$('day').onchange=()=>filter();
+  // 中文输入法选词期间不筛选；连续输入停顿一下再算
+  let typing;
+  const search=e=>{
+    clearTimeout(typing);
+    if(!e.isComposing)typing=setTimeout(filter,150);
+  };
+  $('query').oninput=search;$('query').addEventListener('compositionend',search);
+  $('group').onchange=$('day').onchange=()=>filter();
   $('prev').onclick=()=>{location.hash=filtered[filtered.indexOf(current)-1].id;};
   $('next').onclick=()=>{location.hash=filtered[filtered.indexOf(current)+1].id;};
   $('back').onclick=()=>{history.replaceState(null,'',location.pathname+location.search);route(true);};

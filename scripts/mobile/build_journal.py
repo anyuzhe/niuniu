@@ -97,7 +97,7 @@ def build(repo, dest, test=False):
     key = 'isolated-fixture' if test else load_passphrase(ROOT / 'artifacts')
     if not key:
         raise RuntimeError('缺少本站口令，停止构建')
-    env = encrypt_snapshot(data, key)
+    env = encrypt_snapshot(data, key, compress=True)        # 需要线上 journal.js 为 v116 或更新
     assert decrypt_envelope(env, key) == data
     dest.parent.mkdir(parents=True, exist_ok=True)
     if dest.is_symlink() or (test and dest.name != 'journal.test.json'):

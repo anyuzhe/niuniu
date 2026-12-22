@@ -3,7 +3,7 @@
 .journal-link:focus-visible{outline:3px solid var(--accent)}
 /* 牛牛策略（手机只读版）。A 股习惯：红 = 涨 / 赚，绿 = 跌 / 亏。 */
 :root {
-  --bg: #f3f5f8; --card: #ffffff; --ink: #18212b; --muted: #6b7785; --line: #e3e8ee; --soft: #eef2f6;
+  --bg: #f3f5f8; --card: #ffffff; --ink: #18212b; --muted: #5d6875; --line: #e3e8ee; --soft: #eef2f6;
   --accent: #2f6fed; --accent-ink: #ffffff;
   --up: #d6362f; --down: #14925a;
   --warn: #8a5a00; --warn-bg: #fff4d6; --ok: #0f6b45; --ok-bg: #dff5e9; --bad: #9b1c1c; --bad-bg: #fde4e2;
@@ -45,6 +45,7 @@ header.top {
 header.top h1 { margin: 0; font-size: 20px; line-height: 1.2; }
 header.top .sub { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
 header.top button { flex: none; }
+header.top:not(.detail) > div:first-child { margin-right: auto; }
 
 main { padding: 12px 16px 24px; max-width: 720px; margin: 0 auto; }
 section.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px; margin: 0 0 12px; }
@@ -469,8 +470,8 @@ section.card.pv-board{background:none;border:none;padding:0}
 .pv-label span,.pv-leg p,.pv-leg small,.pv-value span,.pv-caption,.pv-options label,.pv-table small{color:var(--p2-muted);font-size:13px}
 .pv-legs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:14px}
 .pv-leg{display:flex;flex-direction:column;background:var(--card);border:1px solid var(--line);padding:16px;border-radius:14px;box-shadow:0 2px 5px #15273d04}
-.pv-leg h3{display:flex;align-items:center;gap:8px;font-size:19px;line-height:1.25;margin:0 0 10px}
-.pv-leg h3 small{font-weight:500;font-size:14px}
+.pv-leg h3{display:flex;align-items:center;gap:8px;font-size:19px;line-height:1.25;margin:0 0 10px;white-space:nowrap}
+.pv-leg h3 small{font-weight:500;font-size:14px;white-space:normal}
 .pv-leg svg{width:34px;height:34px;flex:none;padding:7px;border-radius:10px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;background:var(--p2-wash);color:var(--p2-link)}
 .pv-leg[data-leg="D4"] svg{background:#efeafa;color:#6447aa}
 .pv-leg[data-leg="G4"] svg{background:#ddf5f3;color:#126860}

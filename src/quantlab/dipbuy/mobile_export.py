@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import csv
+import gzip
 import hashlib
 import shlex
 import base64
@@ -89,6 +90,8 @@ def load_config(output) -> dict | None:
 
     if value.get('share_live_status') is True:
         config['share_live_status'] = True
+    if value.get('compress') is True:          # 线上页面到 v116 之后才能打开
+        config['compress'] = True
     return config
 
 
@@ -101,6 +104,8 @@ def save_config(output, *, host: str, remote_dir: str, url: str = '', enabled: b
     previous = load_config(output) or {}
     if previous.get('share_live_status') and all(previous.get(k)==value[k] for k in ('host','remote_dir','url')):
         value['share_live_status'] = True
+    if previous.get('compress') and all(previous.get(k)==value[k] for k in ('host','remote_dir','url')):
+        value['compress'] = True
     _write_private(_config_path(output), json.dumps(value, ensure_ascii=False, indent=1))
     return value
 
@@ -138,30 +143,39 @@ def _b64(data: bytes) -> str:
     return base64.b64encode(data).decode('ascii')
 
 
-def encrypt_snapshot(snapshot: dict, passphrase: str, *, iterations: int = KDF_ITERATIONS) -> dict:
-    """AES-256-GCM。每次随机盐和随机 12 字节 iv；格式串当作附加认证数据，页面解密时用同一个。"""
+def encrypt_snapshot(snapshot: dict, passphrase: str, *, iterations: int = KDF_ITERATIONS, compress: bool = False) -> dict:
+    """AES-256-GCM。每次随机盐和随机 12 字节 iv；格式串当作附加认证数据，页面解密时用同一个。
+
+    密文几乎压不动，compress=True 先 gzip 再加密，信封多一个 zip 字段；页面 v116 起认识它。"""
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     if len(passphrase) < MIN_PASSPHRASE:
         raise ValueError(f'口令至少 {MIN_PASSPHRASE} 位')
     salt, iv = os.urandom(16), os.urandom(12)
     key = _derive(passphrase, salt, iterations)
     plain = json.dumps(snapshot, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+    if compress:
+        plain = gzip.compress(plain, 6, mtime=0)
     ct = AESGCM(key).encrypt(iv, plain, ENVELOPE_FORMAT.encode('ascii'))
-    return dict(format=ENVELOPE_FORMAT, kdf='PBKDF2-SHA256', iterations=int(iterations), salt=_b64(salt), iv=_b64(iv), ct=_b64(ct),
-                generated_at=snapshot.get('generated_at'), data_date=snapshot.get('data_date'))
+    env = dict(format=ENVELOPE_FORMAT, kdf='PBKDF2-SHA256', iterations=int(iterations), salt=_b64(salt), iv=_b64(iv), ct=_b64(ct),
+               generated_at=snapshot.get('generated_at'), data_date=snapshot.get('data_date'))
+    if compress:
+        env['zip'] = 'gzip'
+    return env
 
 
 def decrypt_envelope(envelope: dict, passphrase: str) -> dict:
     """和手机页做的事一样；主要给测试用。口令错或内容被改都会抛 ValueError。"""
     from cryptography.exceptions import InvalidTag
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-    if envelope.get('format') != ENVELOPE_FORMAT:
+    if envelope.get('format') != ENVELOPE_FORMAT or envelope.get('zip') not in (None, 'gzip'):
         raise ValueError('不是手机快照')
     key = _derive(passphrase, base64.b64decode(envelope['salt']), int(envelope['iterations']))
     try:
         plain = AESGCM(key).decrypt(base64.b64decode(envelope['iv']), base64.b64decode(envelope['ct']), ENVELOPE_FORMAT.encode('ascii'))
     except InvalidTag as exc:
         raise ValueError('口令不对，或内容被改过') from exc
+    if envelope.get('zip'):
+        plain = gzip.decompress(plain)
     return json.loads(plain.decode('utf-8'))
 
 
@@ -811,8 +825,12 @@ def _publish(output, panel, cls, names, *, now: datetime | None = None, config: 
         if 'P1' in receipt['sections']:
             # Older desktop publishers also write data.json. Isolate the complete
             # snapshot used by this reader before exposing the matching preview.
-            push_bytes(config['host'], config['remote_dir'] + '/research.json', data)
-            preview = encrypt_snapshot(preview_snapshot(snap, env['iv']), passphrase)
+            # data.json stays uncompressed for browsers without DecompressionStream.
+            compress = bool(config.get('compress'))
+            full = encrypt_snapshot(snap, passphrase, compress=True) if compress else env
+            push_bytes(config['host'], config['remote_dir'] + '/research.json',
+                       json.dumps(full, separators=(',', ':')).encode('ascii'))
+            preview = encrypt_snapshot(preview_snapshot(snap, full['iv']), passphrase, compress=compress)
             push_bytes(config['host'], config['remote_dir'] + '/home.json',
                        json.dumps(preview, separators=(',', ':')).encode('ascii'))
         _write_private(receipt_path, json.dumps(receipt))

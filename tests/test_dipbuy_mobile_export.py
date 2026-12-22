@@ -48,6 +48,19 @@ class CryptoTests(unittest.TestCase):
         a, b = me.encrypt_snapshot(self.snap, PASS, iterations=1000), me.encrypt_snapshot(self.snap, PASS, iterations=1000)
         self.assertNotEqual((a['salt'], a['iv'], a['ct']), (b['salt'], b['iv'], b['ct']))
 
+    def test_compressed_envelope_roundtrip_and_size(self):
+        snap = dict(self.snap, rows=[dict(code='sh.600000', name='合成样本', price=i % 7) for i in range(3000)])
+        small = me.encrypt_snapshot(snap, PASS, iterations=1000, compress=True)
+        plain = me.encrypt_snapshot(snap, PASS, iterations=1000)
+        self.assertEqual((small['zip'], small['format']), ('gzip', me.ENVELOPE_FORMAT))
+        self.assertNotIn('zip', plain)                              # 默认输出与旧版逐字段相同
+        self.assertEqual(me.decrypt_envelope(small, PASS), snap)
+        self.assertLess(len(small['ct']) * 5, len(plain['ct']))
+        with self.assertRaisesRegex(ValueError, '不是手机快照'):
+            me.decrypt_envelope(dict(small, zip='other'), PASS)
+        with self.assertRaisesRegex(ValueError, '口令不对'):
+            me.decrypt_envelope(small, PASS + 'x')
+
     def test_short_passphrase_refused(self):
         with self.assertRaises(ValueError):
             me.encrypt_snapshot(self.snap, 'short')
@@ -599,6 +612,37 @@ class SnapshotAndPublishTests(unittest.TestCase):
         data = push.call_args.args[2]
         self.assertNotIn(b'only-for-this-test', data)
         self.assertEqual(me.decrypt_envelope(json.loads(data), PASS)['live_status_access'], 'only-for-this-test')
+
+    def test_compressed_publication_pairs_history_and_keeps_plain_fallback(self):
+        def assign(snap, config, passphrase):
+            snap['live_status_access'] = 'only-for-this-test'
+        for compress in (False, True):
+            cfg = dict(host='root@h', remote_dir='/srv/x', url='https://test.example', share_live_status=True, **(dict(compress=True) if compress else {}))
+            sent = {}
+            with self.patched(), mock.patch('quantlab.dipbuy.status_reader.attach_status_access', side_effect=assign), \
+                    mock.patch.object(me, 'verify_status_contract'), mock.patch.object(me, 'KDF_ITERATIONS', 1000), \
+                    mock.patch.object(me, '_content_receipt', return_value=dict(target='t', sections=['P1'])), \
+                    mock.patch.object(me, 'push_bytes', lambda host, path, data, **kw: sent.update({path.split('/')[-1]: json.loads(data)})):
+                result = me.publish(self.out, self.panel, None, {}, config=cfg, passphrase=PASS, now=self.now)
+            self.assertEqual(result['status'], 'pushed', result)
+            self.assertEqual(sorted(sent), ['data.json', 'home.json', 'research.json'])
+            self.assertNotIn('zip', sent['data.json'])
+            self.assertEqual([sent[k].get('zip') for k in ('home.json', 'research.json')], ['gzip' if compress else None] * 2)
+            home, full, data = (me.decrypt_envelope(sent[k], PASS) for k in ('home.json', 'research.json', 'data.json'))
+            self.assertEqual(home['history_iv'], sent['research.json']['iv'])
+            self.assertEqual(full, data)
+            if not compress:
+                self.assertEqual(sent['research.json'], sent['data.json'])
+
+    def test_compress_setting_stays_with_configured_site(self):
+        args = dict(host='root@h', remote_dir='/srv/x', url='https://test.example')
+        cfg = me.save_config(self.out, **args)
+        self.assertNotIn('compress', me.load_config(self.out))
+        me._write_private(me._config_path(self.out), json.dumps(dict(cfg, compress=True)))
+        me.save_config(self.out, **args)
+        self.assertTrue(me.load_config(self.out)['compress'])
+        me.save_config(self.out, **dict(args, remote_dir='/srv/other'))
+        self.assertNotIn('compress', me.load_config(self.out))
 
     def test_status_access_setting_stays_with_configured_site(self):
         args = dict(host='root@h', remote_dir='/srv/x', url='https://test.example')
