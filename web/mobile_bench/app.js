@@ -1589,7 +1589,37 @@
     return {pieces:pieces,rest:balanced?Math.max(0,observed-attributed):null,
       review:!balanced || pieces.includes(null) || Math.abs(observed-attributed)>0.01};
   }
+  function p7Processes(t) {
+    var d=t.detail||{}, receipt=d.p7_workers, age=ageNow(t), ids=['F5-4','D4','G4','G5'];
+    if(!p7Current(t) || d.p7.name!=='P7')return null;
+    if(!receipt || receipt.model!=='p7-workers-v1' || receipt.day!==panelDay(t) ||
+       receipt.priority!=='F5-4' || receipt.execution!=='single' || !receipt.legs ||
+       !isNum(age) || age<0 || age>45)return {pending:true};
+    var legs=receipt.legs;
+    function count(v){return Number.isSafeInteger(v)&&v>=0;}
+    if(!ids.every(function(id){
+      var x=legs[id];
+      return x && ['ready','recovering','busy'].includes(x.state) &&
+        count(x.tasks) && count(x.restarts) && count(x.fallbacks) && count(x.faults) &&
+        (count(x.age) || (x.state==='recovering' && x.age===null)) &&
+        isNum(x.last_ms) && x.last_ms>=0 && typeof x.error==='string';
+    }))return {pending:true};
+    return {legs:legs};
+  }
+  function p7WorkerLine(pool,id) {
+    if(!pool || pool.pending)return '';
+    var x=pool.legs[id], wait=x.state==='recovering'||(x.state==='ready' && x.age>6);
+    var label=wait?'进程恢复中':x.state==='busy'?'正在计算':'进程就绪';
+    if(!wait && x.error && x.state!=='busy')label='上次计算待核对';
+    var info=[];
+    if(x.tasks)info.push('已处理 '+x.tasks+' 次','上次 '+x.last_ms+' ms');
+    if(x.restarts)info.push('已重启 '+x.restarts+' 次');
+    if(x.fallbacks)info.push('本地复算 '+x.fallbacks+' 次');
+    return '<p data-worker="'+id+'"><b class="'+(wait || x.error?'pv-warn':'')+'">'+label+'</b>'+
+      (info.length?' · '+info.join(' · '):'')+'</p>';
+  }
   function portfolioCards(t,total,age) {
+    var processes=p7Processes(t);
     var d=t.detail||{}, fd=d.funds||{}, eq=d.equity||{}, g=currentBond(t), f=t.f5||{};
     var books=portfolioBooks(t), day=panelDay(t), current=day===bjToday(), dip=dipDecision(d);
     var dated=current && eq.day===day, pnl=dated?eq.pnl:null, stale=age===null || age>45 || !current;
@@ -1608,7 +1638,7 @@
       var count=b?(b.count?(i===1?b.count+' 只 · ':'')+money(b.qty)+(i===2?' 张':' 股'):'空仓'):'待核对';
       return '<article class="pv-leg" data-leg="'+id+'"><h3><svg aria-hidden="true" viewBox="0 0 24 24"><path d="'+icon+'"></path></svg>'+
         id+' <small>'+label+'</small></h3><div class="pv-status'+(warn?' pv-warn':'')+'">'+esc(verdict)+'</div>'+
-        '<p>'+esc(text)+'</p>'+(sub?'<p>'+esc(sub)+'</p>':'')+
+        p7WorkerLine(processes,id)+'<p>'+esc(text)+'</p>'+(sub?'<p>'+esc(sub)+'</p>':'')+
         '<div class="pv-value"><span>持仓市值（元）</span><b>'+amount(b && b.value)+'</b><span>'+esc(count)+'</span></div></article>';
     }
     var guarded=p7Current(t), full=guarded && d.p7.name==='P7', mismatch=d.p7!==undefined && !guarded;
@@ -1626,6 +1656,8 @@
       (current && pick.trading && pick.code) || '';
     var bondInfo=waiting?'尚无当日执行记录':g.note || (g.code?g.code+' · ':'')+
       (g.status==='waiting'?'11:29 看信号 · ':'')+(['done','skipped'].includes(g.status)?'当日流程结束':(d.bond_flatten||'14:45')+' 平仓');
+    if(processes)html+='<p class="pv-caption" data-p7-workers>'+(processes.pending?'策略进程回报待核对':
+      '四个独立信号进程 · F5-4 优先 · 统一核资与下单')+'</p>';
     return html+'<div class="pv-label"><b>策略运行</b><span>共用可用资金 · 市值按持仓核对</span></div><div class="pv-legs">'+
       leg(0,'F5-4',full?'主仓 · R25 / R33':guarded?'主仓 · R29 / R27 / R37':v&&!mismatch?'主仓 · R17':'股票主仓','M3 18l7-8 4 4 7-9m-7 0h7v7',t.pending?'委托待核对':mainVerdict(t),mainInfo,total)+
       leg(1,'D4',full?'低吸 · R54 / R55':guarded?'低吸 · R42 / R41':v&&!mismatch?'低吸 · R4':'低吸篮子','M2 7l10-4 10 4-10 4zM2 12l10 4 10-4M2 17l10 4 10-4',current?dip.label:'上次回报',dip.why,
@@ -2118,6 +2150,7 @@
       '<p>F5-4 主仓优先。D4 低吸、G4 转债和 G5 隔夜突破共用账户余额，已成交且到账的资金才能再次使用。</p>'+
       '<p class="pv-caption">以下为完整 P7 的 16 项规则。实盘页按当日运行回执区分完整 P7 和受限版。每次操作单独核验，缺少必要数据时跳过该操作。</p>'+
       p7Scope(true,true,true)+
+      '<p class="pv-caption">运行架构将四个策略的信号计算分开。F5-4 优先检查买点，执行程序统一核对可用资金、在途委托和回款。各进程状态以实盘卡片为准，计算耗时不含券商成交时间。</p>'+
       '<details class="pv-rules" data-keep="p7-verification" data-p7-verification><summary>完整 P7 · 执行测试与盘中验证</summary>'+
       '<p>12 月 22 日离线回放已复核。尚无持仓或未触发信号时，相关实盘路径仍待验证。当前版本请看实盘页。</p>'+
       '<ul><li><strong>F5-4 · R25</strong><p>已核对 147 次主仓决策和最近 6 个收盘点。D4 同期空仓，首买和补买共用限额。</p></li>'+

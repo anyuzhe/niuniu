@@ -127,6 +127,34 @@ def check(browser, folder, width, theme):
         verify('[data-keep="p7-scope"] li')
         assert '第二、第三名' in loc('.p7-scope').first.inner_text()
         assert not loc('[data-p7-range],[data-p7-ambiguous]').count()
+        assert not loc('[data-worker]').count()
+        assert '进程回报待核对' in loc('[data-p7-workers]').inner_text()
+        processes = dict(day=DAY, model='p7-workers-v1', priority='F5-4', execution='single',
+                         legs={k:dict(state='ready', age=1, tasks=3, last_ms=0.75, restarts=0,
+                                      faults=0, fallbacks=0, error='') for k in ('F5-4','D4','G4','G5')})
+        state['detail']['p7_workers'] = processes
+        processes['legs']['G5'].update(state='recovering', restarts=2)
+        processes['legs']['G4'].update(state='busy')
+        processes['legs']['D4'].update(fallbacks=1)
+        page.reload()
+        verify('[data-worker="F5-4"]')
+        assert loc('[data-worker]').count()==4
+        assert 'F5-4 优先' in loc('[data-p7-workers]').inner_text()
+        for leg, message in [('F5-4','进程就绪'),('G4','正在计算'),('G5','进程恢复中'),('D4','本地复算')]:
+            assert message in loc(f'[data-leg="{leg}"] [data-worker]').inner_text()
+        if width == 375:
+            for key,value in [('day','1999-01-01'),('priority','D4'),('execution','multiple')]:
+                state['detail']['p7_workers']=dict(processes,**{key:value})
+                page.reload()
+                verify('[data-p7-workers]')
+                assert not loc('[data-worker]').count()
+            state['detail']['p7_workers']=processes
+            state['heartbeat_age_seconds']=80
+            page.reload()
+            verify('[data-p7-workers]')
+            assert not loc('[data-worker]').count()
+            state['heartbeat_age_seconds']=0
+        del state['detail']['p7_workers']
         info['p7_history']['bounded_days']=['2026-11-17','2026-12-10']
         info['p7_batch']=dict(day=p['day'],status='credit_ambiguous')
         page.reload()
