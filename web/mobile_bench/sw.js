@@ -1,9 +1,9 @@
 /* 牛牛策略（手机只读版）：离线外壳。页面文件先缓存，断网时显示上次快照。
    加密数据网络优先，失败时回退缓存；命中缓存时响应头带 x-sw-cache: true，页面据此显示离线提示。 */
-const CACHE = 'niuniu-bench-p7-v116';
+const CACHE = 'niuniu-bench-p7-v117';
 const SNAPSHOT_CACHE = 'niuniu-bench-encrypted-data';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'journal.html', 'journal.css', 'journal.js'];
-const DATA = ['home.json', 'research.json', 'data.json', 'p5-study.json', 'p6-study.json', 'p7-study.json', 'journal.json'];
+const DATA = ['home.json', 'research.json', 'data.json', 'p5-study.json', 'p6-study.json', 'p7-study.json', 'journal.json', 'journal-early.json'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map(path => new Request(path, {cache:'reload'})))).then(() => self.skipWaiting()));

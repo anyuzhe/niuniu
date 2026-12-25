@@ -2,16 +2,16 @@
 (function () {
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
-  var report = $('report'), toc = document.createElement('nav'), marks = [];
+  var report = $('report'), toc = document.createElement('nav'), marks = [], picked = null;
   toc.id = 'pc-toc'; toc.setAttribute('aria-label', '本篇目录');
   $('journal').append(toc);
   function build() {
     var heads = Array.from(report.querySelectorAll('h3,h4'));
-    toc.replaceChildren(); marks = [];
+    toc.replaceChildren(); marks = []; picked = null;
     var title = document.createElement('b'); title.textContent = '本篇目录'; toc.append(title);
     heads.forEach(function (h) {
       var b = document.createElement('button'); b.type = 'button'; b.textContent = h.textContent; b.className = h.localName;
-      b.onclick = function () { scrollBy(0, h.getBoundingClientRect().top - document.querySelector('.tools').getBoundingClientRect().bottom - 16); };
+      b.onclick = function () { picked = b; scrollBy(0, h.getBoundingClientRect().top - document.querySelector('.tools').getBoundingClientRect().bottom - 16); spy(); };
       toc.append(b); marks.push([h, b]);
     });
     toc.hidden = heads.length < 2; spy();
@@ -19,6 +19,8 @@
   function spy() {
     var now = null;
     marks.forEach(function (m) { if (m[0].getBoundingClientRect().top < 190) now = m[1]; });
+    // 点了靠近末尾的一节，页面到底了标题也滚不到顶部，仍按点的那一节标
+    if (picked && innerHeight + scrollY >= document.documentElement.scrollHeight - 2) now = picked; else if (now !== picked) picked = null;
     marks.forEach(function (m) { if (m[1] === now) m[1].setAttribute('aria-current', 'true'); else m[1].removeAttribute('aria-current'); });
   }
   var queued = 0;

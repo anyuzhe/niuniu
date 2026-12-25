@@ -64,9 +64,11 @@ cat artifacts/_home/mobile_passphrase
 后续每轮把问题、基准及样本、可执行规则、数据时点、手续费与容量、比较表、失败方案、局限和编号决定写进研究仓 research/方向_日期/report.md。方法用 method.md，复核附在同一目录中。提交后在项目根运行下列命令，加载研究仓 HEAD，拒绝未知目录、明文密钥和测试文件发布。仅构建时去掉 --publish。发布只调用现有加密工具和单文件校验上传，不发布首页、行情或交易数据。
 
 ```sh
-.venv/bin/python scripts/mobile/build_journal.py /opt/automation artifacts/_home/journal.json --publish
+.venv/bin/python scripts/mobile/build_journal.py /opt/automation 私有输出目录 --publish 线上journal.json副本 --also /www/wwwroot/pc-q7m3.aiiiiai.com
 ```
 
 前端静态发布清单另含 journal.html、journal.css、journal.js。正式 journal.json 必须由本机的站点口令生成。服务端只存密文，页面禁止执行报告中的 HTML 和外链，不发起交易请求。此日志需要联网，故障时不会用模拟数据或过期内容填充。没有增加开机任务、交易服务依赖或自动推送任务。
 
-测试用 --test 只在私有临时目录生成 journal.test.json，口令公开，仅用于隔离验证。将三个页面文件和测试密文复制至测试目录，测试密文在该目录改名 journal.json。设置 CHROME 为 headless Chromium 路径后运行 node scripts/mobile/check_journal.cjs 测试目录。脚本仅在本机回环临时端口提供测试页面，检查响应式布局、全目录阅读、解锁和筛选。测试密文不得发布或提交。
+v117 起输出三个加密文件：journal.json 是交易仓研究，journal-early.json 是早期研究，页面打开后在后台加载，journal-book.json 是可下载的总 Excel。每项研究顶部有记录卡，列出方向、方法、过程、结果、结论、下一步和全部文件。整理规则在研究仓 tools/research_log.py。发布前程序会核对线上已有的研究和文档一篇不少，少了就停。
+
+测试用 --test 只在私有临时目录生成三个 .test.json，口令公开，仅用于隔离验证。将页面文件和测试密文复制至测试目录，测试密文去掉文件名中的 .test。设置 CHROME 为 headless Chromium 路径后运行 node scripts/mobile/check_journal.cjs 测试目录。脚本仅在本机回环临时端口提供测试页面，检查响应式布局、全目录阅读、解锁和筛选。测试密文不得发布或提交。

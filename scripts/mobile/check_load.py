@@ -291,6 +291,7 @@ if __name__ == '__main__':
     parser.add_argument('--only', choices=('cache', 'journal', 'home', 'layout'))
     args = parser.parse_args()
     data = decrypt_envelope(json.loads(args.journal.read_bytes()), TEST_KEY)
+    data.pop('early', None)                                  # the follow-up file is covered by check_journal.cjs
     files = dict(snapshots(not args.plain), **{'journal.json': pack(data, not args.plain)})
     with sync_playwright() as driver:
         chrome = driver.chromium.launch(executable_path=os.environ.get('CHROME_BIN'), headless=True)

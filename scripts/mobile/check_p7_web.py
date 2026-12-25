@@ -55,7 +55,7 @@ def check(browser, folder, width, theme):
         assert 'authorization' not in r.request.headers
         if u.path == '/home.json':
             return r.fulfill(json=snap)
-        if u.path in ('/p7-study.json', '/journal.json'):
+        if u.path in ('/p7-study.json', '/journal.json', '/journal-early.json'):
             if failed:
                 return r.fulfill(json=snap)
             return r.fulfill(path=folder / (Path(u.path).stem + '.test.json'))
@@ -288,7 +288,7 @@ def check(browser, folder, width, theme):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('folder', type=Path, help='Directory with p7-study.test.json and journal.test.json')
+    parser.add_argument('folder', type=Path, help='Directory with p7-study.test.json and the journal test files')
     with sync_playwright() as driver:
         browser = driver.chromium.launch(executable_path=os.environ.get('CHROME_BIN'), headless=True)
         try:

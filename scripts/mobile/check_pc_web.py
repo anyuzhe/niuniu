@@ -2,7 +2,7 @@
 
 python scripts/mobile/check_pc_web.py FIXTURE_DIR --only NAME
 
-FIXTURE_DIR holds home.json, research.json, data.json, journal.json and p5/p6/p7-study.json,
+FIXTURE_DIR holds home.json, research.json, data.json, the three journal files and p5/p6/p7-study.json,
 all encrypted with the test passphrase. parity proves that every phone page is fully
 present on the desktop: same text, same controls.
 """
@@ -25,7 +25,7 @@ from check_load import PASS, Site  # noqa: E402
 from check_p5_web import TEST_KEY  # noqa: E402
 from quantlab.dipbuy.mobile_export import decrypt_envelope  # noqa: E402
 
-DATA = ('home.json', 'research.json', 'data.json', 'journal.json', 'p5-study.json', 'p6-study.json', 'p7-study.json')
+DATA = ('home.json', 'research.json', 'data.json', 'journal.json', 'journal-early.json', 'journal-book.json', 'p5-study.json', 'p6-study.json', 'p7-study.json')
 IDLE = "!/正在读取|加载中|正在下载/.test(document.body.innerText)"
 READ = r"""()=>{const m=document.querySelector('main'),out=[];
  m.querySelectorAll('details').forEach(d=>d.open=true);
