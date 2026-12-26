@@ -46,6 +46,9 @@ if(hasEarly){
 }
 const initial=await js("document.querySelectorAll('.entry').length");
 console.log('main',mainOnly,'all',initial);
+// 还没做完的研究排在目录最前面；状态和系列后面带项数
+if(await js("[...document.querySelectorAll('.entry .state')].some(x=>['方向已定','进行中'].includes(x.textContent))"))assert(await js("document.querySelector('.dayname').textContent.startsWith('接下来和正在做')&&['方向已定','进行中'].includes(document.querySelector('.entry .state').textContent)"));
+assert(await js("[...document.querySelector('#state').options].slice(1).every(o=>/ · \\d+$/.test(o.textContent)&&!/·/.test(o.value))"));
 await js(`window.saved=null;URL.createObjectURL=b=>{b.arrayBuffer().then(x=>saved=[...new Uint8Array(x).slice(0,4)].join()+'|'+x.byteLength);return '#';};HTMLAnchorElement.prototype.click=function(){window.savedAs=this.download;};document.querySelector('#book').click()`);
 await ready("window.saved&&!document.querySelector('#book').disabled");
 assert((await js('saved')).startsWith('80,75,3,4|'));assert((await js('savedAs')).endsWith('.xlsx'));console.log('book',await js('savedAs+" "+saved'));
@@ -60,12 +63,17 @@ for(let [width,height,theme] of [[320,640,'dark'],[390,844,'light'],[768,1024,'d
  await find('D4-R35');
  assert(await js("!!document.querySelector('a[href=\"#d4_clock_1217\"]')"));
  assert(await js('document.documentElement.scrollWidth')<=width);
+ assert(await js("document.querySelector('.entry .hit mark')?.textContent.toLowerCase()==='d4-r35'"));
  await js("document.querySelector('a[href=\"#d4_clock_1217\"]').click()");
  await ready("document.querySelector('#journal').classList.contains('open') && document.querySelector('#report h2').innerText.includes('上午反弹')");
  assert(await js('document.querySelectorAll("table").length')>=1);
  assert(await js('document.documentElement.scrollWidth')<=width);
  await js("document.querySelector('.files').selectedIndex=1;document.querySelector('.files').dispatchEvent(new Event('change'))");
  assert(await js('document.activeElement.getBoundingClientRect().top')>95);
+ await js("document.querySelector('.jumper').click()");
+ assert(await js("(m=>m&&m.getBoundingClientRect().height>0&&m.getBoundingClientRect().top>110&&m.getBoundingClientRect().top<innerHeight)(document.querySelector('mark.now'))"));
+ await js("[...document.querySelectorAll('.chips button')].find(x=>x.textContent==='结果').click()");
+ assert(await js("(d=>d.open&&Math.abs(d.getBoundingClientRect().top-document.querySelector('.tools').getBoundingClientRect().bottom)<40)(document.querySelector('[data-part=结果]'))"));
  assert.deepEqual(await js("[...document.querySelectorAll('#report .record summary')].map(x=>x.textContent.split(' ')[0])"),['研究方向','方法','过程','结果','结论','下一步计划','全部文件']);
  await js("document.querySelectorAll('#report .record details').forEach(d=>d.open=true)");await pause(60);
  assert(await js("document.querySelectorAll('#report .record details:last-child tr').length")>1);
@@ -92,6 +100,8 @@ const check=await js(`(async()=>{
    dispatchEvent(new HashChangeEvent('hashchange'));
    const report=document.querySelector('article');
    docCount+=[...report.querySelectorAll('.note')].filter(x=>x.textContent.startsWith('来源 · ')).length;if(report.querySelectorAll('.record summary').length!==7)failures.push('card '+a.hash);
+   if([...report.querySelectorAll('.record p')].some(x=>/^\\|[\\s:|-]+\\|$/.test(x.textContent)))failures.push('table '+a.hash);
+   if(!report.querySelector('.origin')||report.querySelectorAll('.doc').length<1)failures.push('origin '+a.hash);
    if(!report.textContent.includes(a.querySelector('strong').textContent)||report.innerText.length<50||report.querySelector('script,iframe,img,object,embed,a')||document.documentElement.scrollWidth>1440)failures.push(a.hash);
  }
  return [entries.length,docCount,failures];

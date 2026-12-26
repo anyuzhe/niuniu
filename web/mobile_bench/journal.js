@@ -16,6 +16,10 @@
   const title = row => row.record?.title || row.docs[0].title;
   const state = row => row.record?.state || '';
   const stamp = row => row.date.slice(0,10);
+  const LIVE = ['方向已定','进行中'];
+  const MEAN = {方向已定:'方向已写，还没看收益',进行中:'正在做',没过:'没有达到标准，已停止或不采用',证据不足:'样本或证据不够，不能下结论',保留观察:'有一定价值，暂留编号，没有因此上实盘',
+    已上线:'该项内容已经用于实盘',核对与工具:'复核、修正、验收和工具',定义与说明:'策略定义和总档案',待归类:'程序没能从文字判断结论，请看原文'};
+  const badge = row => attr(el('span',state(row),'state'),'data-state',state(row));
   const tidy = line => line.replace(/!?\[([^\]]+)\]\([^)]+\)/g,'$1').replace(/[*~`]/g,'');
   const fold = text => text.toLowerCase().normalize('NFKC').replace(/[\s\-－—]/g,'');
   function excerpt(row) {
@@ -23,6 +27,16 @@
     if (told) return tidy(told.replace(/\s+/g,' ')).slice(0,135);
     const lines = row.docs[0].text.split('\n').map(x=>x.trim()).filter(x=>x.length>22 && !/^(#|\||!|```|20\d\d[ .年-])/.test(x));
     return tidy((lines[0] || row.docs[0].text).replace(/^>\s*/,'')).slice(0,135);
+  }
+  // 搜索时把命中的那一小段原文放进目录，不用点开就知道在说什么
+  function found(row, term) {
+    const at=new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'i');
+    for (const text of [...Object.values(row.record?.fields||{}),...row.docs.map(d=>d.text)]) {
+      const i=text.search(at);
+      if (i<0) continue;
+      const a=Math.max(0,i-26), cut=text.slice(a,i+term.length+80).replace(/\s+/g,' ');
+      return inline(el('span',undefined,'excerpt hit'),(a?'…':'')+cut.replace(/[*`|]/g,' ').replace(/ {2,}/g,' '),term);
+    }
   }
   function inline(node, line, term) {
     const text = line.replace(/!?\[([^\]]+)\]\(([^)]*)\)/g, (_,a,b)=>a+(b.endsWith('.csv')?'（'+b.split('/').pop()+'）':''));
@@ -91,13 +105,15 @@
     }
   }
   // 每项研究先给一张记录卡：方向、方法、过程、结果、结论、下一步和文件，正文原样跟在后面
-  function card(row) {
-    const r=row.record, box=el('section',undefined,'record');
+  const PARTS=['研究方向','方法','过程','结果','结论','下一步计划'];
+  function card(row, term) {
+    const r=row.record, box=el('section',undefined,'record'), own=row.docs.some(d=>d.file==='log.md');
     attr(box,'aria-label','研究记录');
     const part=(name,note,open)=>{
       const d=el('details'), inner=el('div');d.open=open;
       d.append(el('summary',name),inner);box.append(d);
       if(note)inner.append(el('p',note,'note'));
+      d.dataset.part=name;
       return inner;
     };
     const grid=(heads,rows)=>{
@@ -106,16 +122,35 @@
       for(const x of rows){const tr=el('tr');for(const v of x)tr.append(el('td',v));b.append(tr);}
       const head=el('thead');head.append(h);t.append(head,b);wrap.append(t);return wrap;
     };
-    for(const name of ['研究方向','方法','过程','结果','结论','下一步计划']) {
-      const text=r.fields[name], inner=part(name,r.src[name]?'出处 '+r.src[name]:'',name==='研究方向'||name==='结论');
-      if(text)for(const line of text.split(/\n+/))inner.append(el('p',tidy(line)));
-      if(name==='过程'&&r.commits.length)inner.append(grid(['时间','提交','做了什么'],r.commits.map(c=>[c[1].slice(0,16).replace('T',' '),c[0],c[2]])));
-      else if(!text)inner.append(el('p','原文没有写。'));
+    for(const name of PARTS) {
+      const text=r.fields[name], steps=name==='过程'?r.commits:[];
+      if(!text&&!steps.length) {const d=part(name,'',false).parentNode;d.classList.add('none');d.firstChild.append(' ',el('i','原文没有写'));d.lastChild.append(el('p','原文没有写这一部分。','note'));continue;}
+      const inner=part(name,r.src[name]?'出处 '+r.src[name]:'',name!=='方法'&&name!=='过程'||own);
+      if(text)body({text:text.replace(/(\|[^\n]*)\n{2,}(?=\|)/g,'$1\n')},inner,[],term);
+      if(steps.length) {
+        const ol=el('ol',undefined,'steps');
+        for(const c of steps) {const li=el('li');li.append(el('time',c[1].slice(0,16).replace('T',' ')),el('span',c[2]),el('code',c[0]));ol.append(li);}
+        inner.append(el('p','提交记录 · '+steps.length+' 次','note'),ol);
+      }
     }
     const size=n=>n<1024?n+' 字节':n<1048576?(n/1024).toFixed(1)+' KB':(n/1048576).toFixed(1)+' MB';
-    const files=part('全部文件 · '+r.files.length+' 个',r.archive.length?'大文件归档 '+r.archive.join('、'):'',false);
+    const files=part('全部文件',r.archive.length?'大文件归档 '+r.archive.join('、'):'',false);
+    files.parentNode.firstChild.append(' ',el('i',r.files.length+' 个'));
     files.parentNode.addEventListener('toggle',()=>{if(!files.querySelector('table'))files.append(grid(['文件','大小'],r.files.map(f=>[f[0],size(f[1])])));},{once:true});
     return box;
+  }
+  function reach(node) {
+    for(let d=node.closest('details');d;d=d.parentElement.closest('details'))d.open=true;
+    scrollBy(0,node.getBoundingClientRect().top-document.querySelector('.tools').getBoundingClientRect().bottom-12);
+  }
+  // 记录卡和每份原文的快捷跳转
+  function chips(root) {
+    const nav=attr(el('nav',undefined,'chips'),'aria-label','跳到这一部分');
+    for(const d of root.querySelectorAll('.record details:not(.none)')) {
+      const b=el('button',d.dataset.part.replace('研究方向','方向').replace('计划','').replace('全部',''));b.type='button';b.onclick=()=>{d.open=true;reach(d);};nav.append(b);
+    }
+    const first=root.querySelector('.origin'),b=el('button','原文');b.type='button';b.onclick=()=>reach(first);nav.append(b);
+    return nav;
   }
   function show(docIndex=0, jump=false) {
     const report=$('report'), i=filtered.indexOf(current);
@@ -124,20 +159,28 @@
     const doc=current.docs[docIndex]||current.docs[0];
     const meta=el('div',undefined,'meta');
     meta.append(el('b',current.group));
-    if(current.record)meta.append(el('span',state(current)+(current.record.checked?'':'（自动归类）'),'state'),el('span',current.record.start.slice(0,10)+' 至 '+stamp(current)));
-    else meta.append(el('span',stamp(current)));
-    meta.append(el('span','历史研究 · 只读'));
+    if(current.record) {
+      const b=badge(current),from=current.record.start.slice(0,10);
+      if(!current.record.checked)b.append('（自动归类）');
+      meta.append(b,el('span',from===stamp(current)?from:from+' 至 '+stamp(current)));
+    } else meta.append(el('span',stamp(current)));
     report.append(meta,el('h2',title(current)));
+    if(state(current)==='方向已定')report.append(el('p','目前只写了研究方向，还没有取数和计算，没有任何结果。','lead'));
     const select=attr(el('select',undefined,'files'),'aria-label','跳转到章节或附录');
     const sections=[], frag=document.createDocumentFragment();
-    if(current.record){frag.append(card(current));if(title(current)!==current.docs[0].title)frag.append(el('h3',current.docs[0].title));}
+    const term=$('query').value.trim(), many=current.record&&current.docs.length>1;
+    if(current.record) {frag.append(card(current,term));frag.append(el('h3','原文 · '+current.docs.length+' 份','origin'));}
     for (const [j,file] of current.docs.entries()) {
-      if(j) {
-        const h=el('h3',file.title);
-        frag.append(h);sections.push(['附录 · '+file.title,h]);
-      }
-      body(file,frag,sections,$('query').value.trim());
-      frag.append(el('p','来源 · '+file.file+'　版本 '+file.sha,'note'));
+      let into=frag;
+      if(current.record) {
+        // log.md 与上面的记录卡内容相同，默认收起；其余多份时只展开第一份
+        const same=file.file==='log.md', d=el('details',undefined,'doc'), top=el('summary',file.title);
+        d.open=!same&&(!many||j===(current.docs[0].file==='log.md'?1:0));
+        top.append(el('i',same?'与上面的记录相同':file.file+' · '+file.text.length.toLocaleString()+' 字'));
+        into=el('div');d.append(top,into);frag.append(d);sections.push([(j?'附录 · ':'')+file.title,top]);
+      } else if(j) {const h=el('h3',file.title);frag.append(h);sections.push(['附录 · '+file.title,h]);}
+      body(file,into,sections,term);
+      into.append(el('p','来源 · '+file.file+'　版本 '+file.sha,'note'));
     }
     if(sections.length) {
       select.add(new Option('章节与附录 · '+sections.length+' 节',''));
@@ -145,17 +188,30 @@
       select.onchange=()=>{
         if(select.value==='')return;
         const heading=sections[Number(select.value)][1];
-        heading.tabIndex=-1;heading.focus({preventScroll:true});
-        scrollBy(0,heading.getBoundingClientRect().top-document.querySelector('.tools').getBoundingClientRect().bottom-16);
+        reach(heading);heading.tabIndex=heading.localName==='summary'?0:-1;heading.focus({preventScroll:true});
         select.value='';
       };
       report.append(select);
     }
+    if(current.record)report.append(chips(frag));
     report.append(frag);
+    hits(term);
     const end=el('button','返回本篇开头');
     end.onclick=()=>{scrollTo(0,0);report.focus({preventScroll:true});};report.append(end);
     document.title=doc.title+' · 研究日志';
     if (jump) {scrollTo(0,0);report.focus({preventScroll:true});}
+  }
+  // 正文里有命中时，右下角给一个逐处跳转的按钮
+  function hits(term) {
+    const all=term?[...$('report').querySelectorAll('mark')]:[];
+    if(!all.length)return;
+    let at=-1;
+    const b=el('button','找到 '+all.length+' 处，去第一处','jumper');b.type='button';
+    b.onclick=()=>{
+      all[at]?.classList.remove('now');at=(at+1)%all.length;all[at].classList.add('now');
+      reach(all[at]);scrollBy(0,-60);b.textContent=all.length>1?'第 '+(at+1)+' / '+all.length+' 处，去下一处':'只有这一处';
+    };
+    $('report').append(b);
   }
   function mark(jump=false) {
     for(const a of $('list').querySelectorAll('a')) {
@@ -188,16 +244,21 @@
     if(term)index();
     if(clearHash && location.hash)history.replaceState(null,'',location.pathname+location.search);
     filtered=payload.items.filter(r=>(!kind||kind===state(r))&&(!group||group===r.group)&&(!day||day===stamp(r))&&(!term||r.search.includes(term)));
+    const plain=!(day||term||group||kind), now=plain?filtered.filter(r=>LIVE.includes(state(r))):[];
+    if(now.length)filtered=[...now,...filtered.filter(r=>!now.includes(r))];
+    $('means').textContent=kind&&MEAN[kind]?kind+'：'+MEAN[kind]:'已筛选';
     $('count').textContent=filtered.length+' / '+payload.items.length+' 项';
-    $('hint').hidden=!(day||term||group||kind);
+    $('hint').hidden=plain;
     const list=$('list'),was=list.scrollTop;list.replaceChildren();
     let last='';
+    const raw=$('query').value.trim();
     for (const row of filtered) {
-      if(last!==stamp(row)) {last=stamp(row);list.append(el('h3',last,'dayname'));}
+      const head=now.includes(row)?'接下来和正在做 · '+now.length+' 项':stamp(row);
+      if(last!==head) {last=head;list.append(el('h3',head,'dayname'));}
       const a=el('a',undefined,'entry');a.href='#'+row.id;
-      const line=el('small');line.append(el('b',row.group));if(state(row))line.append(el('span',state(row),'state'));
-      line.append(el('span',row.docs.length>1?'含 '+(row.docs.length-1)+' 份附录':row.date.slice(11,16)));
-      a.append(line,el('strong',title(row)),el('span',row.brief,'excerpt'));
+      const line=el('small');line.append(el('b',row.group));if(state(row))line.append(badge(row));
+      line.append(el('span',(now.includes(row)?row.date.slice(5,10)+' ':'')+row.date.slice(11,16)+' · '+row.docs.length+' 份'));
+      a.append(line,el('strong',title(row)),term&&found(row,raw)||el('span',row.brief,'excerpt'));
       a.onclick=()=>{if(mobile.matches)listScroll=window.scrollY;};
       list.append(a);
     }
@@ -216,13 +277,14 @@
     for (const [id,pick] of [['state',state],['group',r=>r.group],['day',stamp]]) {
       const box=$(id),was=box.value;
       box.length=1;
-      for(const v of new Set(payload.items.map(pick))) if(v)box.add(new Option(v,v));
+      const sum=new Map();for(const r of payload.items)sum.set(pick(r),(sum.get(pick(r))||0)+1);
+      for(const [v,n] of sum) if(v)box.add(new Option(v+' · '+n,v));
       box.value=was;
     }
     $('state').hidden=$('state').length<2;
   }
   function foot(note='') {
-    $('foot').textContent=(offline?'离线缓存 · ':'')+payload.count+' 份文档 · 归档至 '+payload.generated_at.slice(0,10)+' · '+payload.revision+note;
+    $('foot').textContent=(offline?'离线缓存 · ':'')+payload.count+' 份文档 · 更新于 '+payload.generated_at.slice(0,16).replace('T',' ')+' · '+payload.revision+note;
   }
   function mount(data) {
     if (!valid(data)) throw Error();
@@ -336,6 +398,7 @@
   $('prev').onclick=()=>{location.hash=filtered[filtered.indexOf(current)-1].id;};
   $('next').onclick=()=>{location.hash=filtered[filtered.indexOf(current)+1].id;};
   $('back').onclick=()=>{history.replaceState(null,'',location.pathname+location.search);route(true);};
+  addEventListener('beforeprint',()=>{for(const d of document.querySelectorAll('#report details'))d.open=true;});
   addEventListener('hashchange',()=>route(true));
   load();
 })();

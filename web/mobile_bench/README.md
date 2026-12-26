@@ -69,6 +69,8 @@ cat artifacts/_home/mobile_passphrase
 
 前端静态发布清单另含 journal.html、journal.css、journal.js。正式 journal.json 必须由本机的站点口令生成。服务端只存密文，页面禁止执行报告中的 HTML 和外链，不发起交易请求。此日志需要联网，故障时不会用模拟数据或过期内容填充。没有增加开机任务、交易服务依赖或自动推送任务。
 
+v118 起目录最前面单列“接下来和正在做”，搜索结果直接显示命中的原文，正文右下角可逐处跳转。记录卡里的表格和列表按原样排版，上方有方向、方法、过程、结果、结论、下一步、文件、原文的快捷跳转。每份原文可收起，log.md 与记录卡内容相同，默认收起。
+
 v117 起输出三个加密文件：journal.json 是交易仓研究，journal-early.json 是早期研究，页面打开后在后台加载，journal-book.json 是可下载的总 Excel。每项研究顶部有记录卡，列出方向、方法、过程、结果、结论、下一步和全部文件。整理规则在研究仓 tools/research_log.py。发布前程序会核对线上已有的研究和文档一篇不少，少了就停。
 
 测试用 --test 只在私有临时目录生成三个 .test.json，口令公开，仅用于隔离验证。将页面文件和测试密文复制至测试目录，测试密文去掉文件名中的 .test。设置 CHROME 为 headless Chromium 路径后运行 node scripts/mobile/check_journal.cjs 测试目录。脚本仅在本机回环临时端口提供测试页面，检查响应式布局、全目录阅读、解锁和筛选。测试密文不得发布或提交。
