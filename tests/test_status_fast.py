@@ -77,7 +77,7 @@ class StatusFastTests(unittest.TestCase):
 
     def plan(self, **kw):
         return status_fast.build_plan(self.root, date(2026, 10, 16), raw_dir=self.raw, names=kw.get("names"),
-                                      names_info=kw.get("names_info"))
+                                      names_info=kw.get("names_info"), snapshot=kw.get("snapshot"))
 
     def modes(self, plan):
         return {a["code"]: (a["mode"], a["reasons"]) for a in plan["actions"]}
@@ -98,6 +98,58 @@ class StatusFastTests(unittest.TestCase):
         self.assertEqual(self.modes(plan)["sh.600001"], ("query", ["name_differs"]))
         self.assertEqual(self.modes(plan)["sh.600002"], ("derive", []))
         self.assertEqual(self.modes(plan)["sh.600003"], ("query", ["st_yesterday"]))  # name agrees, still asked
+
+    def test_the_day_snapshot_settles_what_the_bar_cannot(self):
+        snapshot = {"sh.600001": ("甲", "1"), "sh.600002": ("乙", "0"), "sh.600003": ("*ST丙", "1"), "sh.600004": ("丁", "0")}
+        plan = self.plan(names={c: status_fast.name_flag(n) for c, (n, _) in snapshot.items()}, snapshot=snapshot)
+        self.assertEqual({c: m for c, (m, _) in self.modes(plan).items()},
+                         {"sh.600001": "derive", "sh.600002": "derive", "sh.600003": "snapshot", "sh.600004": "snapshot"})
+        self.assertEqual((plan["derive"], plan["snapshot"], plan["query"]), (2, 2, 0))
+
+        def no_session(*_):
+            raise AssertionError("Baostock must not be asked")
+        result = status_fast.apply(plan, throttle=0, session_factory=no_session)
+        self.assertEqual(result["run_status"], "finished")
+        self.assertEqual(tuple(self.read("sh.600003").iloc[-1][["date", "tradestatus", "isST"]]), (DAY, "1", "1"))
+        self.assertEqual(tuple(self.read("sh.600004").iloc[-1][["date", "tradestatus", "isST"]]), (DAY, "0", "0"))
+        prov = json.loads((self.root / "_receipts" / f"status-fast-provenance-{DAY}.json").read_text())
+        self.assertEqual(prov["snapshot"], ["sh.600003", "sh.600004"])
+        self.assertEqual(prov["derived"], ["sh.600001", "sh.600002", "sh.600003", "sh.600004"])  # reconciled weekly too
+
+    def test_what_the_snapshot_leaves_open_is_still_asked(self):
+        row = status_fast.snapshot_row
+        self.assertEqual(row("*ST丙", "1", "1", 500), ("1", "1"))
+        self.assertEqual(row("丁", "1", "0", None), ("1", "0"))  # resumed today, bar not in yet
+        self.assertIsNone(row("元道退", "1", "1", 500))           # delisting period: Baostock drops isST
+        self.assertIsNone(row("丙", "1", "1", 500))               # ST mark gone from the name
+        self.assertIsNone(row("ST甲", "1", "0", 500))             # ST mark new in the name
+        self.assertIsNone(row("*ST丙", "0", "1", 500))            # bar and snapshot disagree
+        self.assertIsNone(row("*ST丙", "", "1", None))
+        self.assertIsNone(row("", "1", "0", None))
+
+    def test_a_snapshot_that_is_not_complete_is_not_used(self):
+        snap = self.tmp / "provider=baostock" / "reference_snapshots" / f"snapshot={DAY}"
+        snap.mkdir(parents=True)
+        pd.DataFrame({"code": ["sh.600003"], "tradeStatus": ["1"], "code_name": ["*ST丙"]}).to_parquet(snap / "all_stock.parquet")
+        for run_status, mode in (("completed_with_errors", "query"), ("completed", "snapshot")):
+            (snap / "manifest.json").write_text(json.dumps({"run_status": run_status,
+                                                            "results": [{"name": "all_stock", "status": "ok"}]}))
+            plan = status_fast.build_plan(self.root, date(2026, 10, 16), raw_dir=self.raw, lake=self.tmp)
+            self.assertEqual(self.modes(plan)["sh.600003"][0], mode)
+
+    def test_a_rerun_adds_to_the_provenance_and_leaves_delisted_symbols_alone(self):
+        self.add("sh.600009", [("2022-06-22", "1", "0")], volume=None)
+        self.add("sh.600010", [("2022-06-22", "1", "0")], volume=None)
+        answers = {"sh.600003": RuntimeError("blocked"), "sh.600004": [(DAY, "0", "0")]}
+        status_fast.apply(self.plan(), throttle=0, session_factory=lambda *a: FakeSession(answers, []))
+        again = self.plan()
+        self.assertEqual(again["previous_day"], PREV)
+        self.assertEqual([a["code"] for a in again["actions"]], ["sh.600003"])
+        answers["sh.600003"] = [(DAY, "1", "1")]
+        status_fast.apply(again, throttle=0, session_factory=lambda *a: FakeSession(answers, []))
+        prov = json.loads((self.root / "_receipts" / f"status-fast-provenance-{DAY}.json").read_text())
+        self.assertEqual((prov["derived"], prov["asked"], prov["failed"], prov["reconciled"]),
+                         (["sh.600001", "sh.600002"], ["sh.600003", "sh.600004"], [], False))
 
     def test_name_marks(self):
         self.assertTrue(status_fast.name_flag("*ST联光"))

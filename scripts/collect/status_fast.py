@@ -3,15 +3,24 @@
 Asking Baostock about all ~5,200 symbols for one new day takes 1.5-2 h. Two facts make that
 unnecessary: the trading flag equals ``volume > 0`` of the day's daily bar already on disk (0 mismatches
 over 208,409 stock-days, last 40 days), and ``isST`` flips on only a handful of symbols per week.
-So the day's row is derived locally, and only the symbols where that could be wrong are asked from
-Baostock one by one: ST on the previous day, no bar today, or (when the day's ``all_stock`` snapshot is
-complete) the name disagrees with the carried flag (name contains ST or 退).
+So the day's row is derived locally, except where that could be wrong: ST on the previous day, no bar
+today, or (when the day's ``all_stock`` snapshot is complete) the name disagrees with the carried flag
+(name contains ST or 退).
+
+Those ~200 symbols are read from the day's ``all_stock`` snapshot when it settles them (``snapshot_row``):
+one request a day instead of 200, and it was already downloaded before this step. Only what the snapshot
+leaves open is asked from Baostock one by one; without a complete snapshot all of them are asked.
+2026-09-24 .. 12-29: the snapshot's trading flag never differed from the per-symbol answer; the ST flag
+differed only for names with 退 or names that disagree with the carried flag (both still asked) and once
+on the day an ST mark was lifted (sh.688053, 2026-11-11), which ``reconcile`` corrects.
 
 Flow: ``plan`` -> ``apply --approve-sha256`` (like status_incremental.py), ``reconcile-plan`` ->
 ``reconcile-apply`` weekly. Symbols with no status file or with a lagging history are not touched;
 status_incremental.py fills those. Every derived row is listed in
-``_receipts/status-fast-provenance-<day>.json`` (derived vs asked) so ``reconcile`` can re-read exactly
-those rows from Baostock and fix any difference. Derived rows are appended without a per-file backup
+``_receipts/status-fast-provenance-<day>.json`` (derived vs asked; rows read from the snapshot are in
+``derived`` and also listed under ``snapshot``) so ``reconcile`` can re-read exactly those rows from
+Baostock and fix any difference. A second run for the same day adds to that file, it never replaces it.
+Derived rows are appended without a per-file backup
 (one appended row, undo = drop it, provenance names every file); rows asked from Baostock are backed up.
 """
 from __future__ import annotations
@@ -63,8 +72,19 @@ def name_flag(name: str) -> bool:
     return any(mark in name for mark in NAME_MARKS)
 
 
-def day_names(day: date, lake: Path | None = None) -> tuple[dict[str, bool] | None, dict | None]:
-    """Names from the day's reference snapshot, only when that snapshot is complete."""
+def snapshot_row(name: str, trade_status: str, prev_st: str, volume: int | None) -> tuple[str, str] | None:
+    """(tradestatus, isST) when the day's snapshot settles the symbol, None when Baostock has to be asked."""
+    if not name or trade_status not in ("0", "1"):
+        return None
+    if "退" in name or name_flag(name) != (prev_st == "1"):  # Baostock drops isST in the delisting period
+        return None
+    if volume is not None and (volume > 0) != (trade_status == "1"):
+        return None
+    return trade_status, prev_st
+
+
+def day_snapshot(day: date, lake: Path | None = None) -> tuple[dict[str, tuple[str, str]] | None, dict | None]:
+    """code -> (name, tradeStatus) from the day's reference snapshot, only when that snapshot is complete."""
     import pandas as pd
     snap = (lake or coverage.LAKE) / "provider=baostock" / "reference_snapshots" / f"snapshot={day.isoformat()}"
     try:
@@ -75,12 +95,19 @@ def day_names(day: date, lake: Path | None = None) -> tuple[dict[str, bool] | No
     path = snap / "all_stock.parquet"
     if manifest.get("run_status") != "completed" or len(entry) != 1 or entry[0].get("status") != "ok" or not path.is_file():
         return None, None
-    frame = pd.read_parquet(path, columns=["code", "code_name"])
+    frame = pd.read_parquet(path, columns=["code", "code_name", "tradeStatus"])
     frame = frame[frame["code"].notna()]
     if frame.empty:
         return None, None
-    flags = {str(c): name_flag("" if n is None or n != n else str(n)) for c, n in zip(frame["code"], frame["code_name"])}
-    return flags, {"path": str(path), "sha256": sha256_file(path), "count": len(flags)}
+    rows = {str(c): ("" if n is None or n != n else str(n).strip(), str(t))
+            for c, n, t in zip(frame["code"], frame["code_name"], frame["tradeStatus"])}
+    return rows, {"path": str(path), "sha256": sha256_file(path), "count": len(rows)}
+
+
+def day_names(day: date, lake: Path | None = None) -> tuple[dict[str, bool] | None, dict | None]:
+    """Name flags from the day's reference snapshot, only when that snapshot is complete."""
+    rows, info = day_snapshot(day, lake)
+    return (None if rows is None else {c: name_flag(n) for c, (n, _) in rows.items()}), info
 
 
 def _bar_volume(raw_dir: Path, code: str, day: date):
@@ -96,23 +123,30 @@ def _bar_volume(raw_dir: Path, code: str, day: date):
 
 
 def build_plan(root: Path, day: date, *, raw_dir: Path = RAW_DIR, names: dict[str, bool] | None | str = "auto",
-               names_info: dict | None = None, lake: Path | None = None) -> dict:
+               names_info: dict | None = None, lake: Path | None = None,
+               snapshot: dict[str, tuple[str, str]] | None = None) -> dict:
     import pandas as pd
     if isinstance(names, str):  # "auto"
-        names, names_info = day_names(day, lake)
+        snapshot, names_info = day_snapshot(day, lake)
+        names = None if snapshot is None else {c: name_flag(n) for c, (n, _) in snapshot.items()}
     state = {}
+    before = Counter()  # last day before ``day`` of every file, also of files that already have the day
     for path in sorted(root.glob("*.parquet")):
         frame = pd.read_parquet(path, columns=["date", "tradestatus", "isST"])
         if frame.empty:
             raise ValueError(f"empty status file: {path.name}")
         i = frame["date"].astype(str).idxmax()
         state[code_of(path)] = (str(frame.at[i, "date"])[:10], str(frame.at[i, "isST"]))
+        dates = frame["date"].astype(str).str[:10]
+        dates = dates[dates < day.isoformat()]
+        if len(dates):
+            before[dates.max()] += 1
     if not state:
         raise ValueError("status dataset has no files")
-    previous_days = Counter(v[0] for v in state.values() if v[0] < day.isoformat())
-    if not previous_days:
+    if not before:
         raise ValueError(f"no status history before {day}")
-    previous = previous_days.most_common(1)[0][0]
+    # counting only files without the day would, on a rerun, pick the last day of some delisted symbols
+    previous = before.most_common(1)[0][0]
     actions, lagging, present = [], [], []
     bars = 0
     for code, (last, prev_st) in sorted(state.items()):
@@ -135,6 +169,10 @@ def build_plan(root: Path, day: date, *, raw_dir: Path = RAW_DIR, names: dict[st
                   **observed_state(root, code)}
         if not reasons:
             action.update(tradestatus="1" if volume > 0 else "0", isST=prev_st)
+        elif snapshot is not None and code in snapshot:
+            settled = snapshot_row(*snapshot[code], prev_st, volume)
+            if settled is not None:
+                action.update(mode="snapshot", tradestatus=settled[0], isST=settled[1])
         actions.append(action)
     # codes whose status already has the day were derived from that day's bars (by this tool or by the slow path),
     # so they count as evidence the day is in; otherwise a rerun after a finished day would call it "not complete"
@@ -144,6 +182,7 @@ def build_plan(root: Path, day: date, *, raw_dir: Path = RAW_DIR, names: dict[st
     plan = {"schema_version": 1, "kind": "baostock_status_fast", "root": str(root.resolve()),
             "raw_dir": str(raw_dir.resolve()), "day": day.isoformat(), "previous_day": previous,
             "names": names_info, "bars_on_day": bars, "derive": sum(a["mode"] == "derive" for a in actions),
+            "snapshot": sum(a["mode"] == "snapshot" for a in actions),
             "query": sum(a["mode"] == "query" for a in actions), "already_present": len(present),
             "lagging": lagging, "no_status_file": sorted(stems - set(state)), "actions": actions}
     plan["plan_sha256"] = canonical_digest(plan)
@@ -172,7 +211,7 @@ def apply(plan: dict, *, timeout: float = 120, throttle: float = .5, resume_run:
 
 def _already_applied(root: Path, action: dict, day: date) -> bool:
     import pandas as pd
-    if action["mode"] != "derive":
+    if action["mode"] == "query":
         return False
     frame = pd.read_parquet(symbol_file(root, action["code"]), columns=["date", "tradestatus", "isST"])
     last = frame.iloc[frame["date"].astype(str).values.argmax()]
@@ -234,7 +273,7 @@ def _apply_unlocked(plan, root, timeout, throttle, resume_run, session_factory) 
             code = action["code"]
             row = {"code": code, "mode": action["mode"]}
             try:
-                if action["mode"] == "derive":
+                if action["mode"] != "query":
                     import pandas as pd
                     frame = pd.DataFrame([[day.isoformat(), code, action["tradestatus"], action["isST"],
                                            datetime.now().astimezone().isoformat()]],
@@ -263,12 +302,27 @@ def _apply_unlocked(plan, root, timeout, throttle, resume_run, session_factory) 
                             else "finished")
     write_json_atomic(receipt, result)
     ok = {x["code"]: x["mode"] for x in result["results"] if x["status"] == "ok"}
-    write_json_atomic(root / "_receipts" / f"status-fast-provenance-{plan['day']}.json", {
-        "day": plan["day"], "plan_sha256": plan["plan_sha256"], "reconciled": False,
-        "derived": sorted(c for c, m in ok.items() if m == "derive"),
-        "asked": sorted(c for c, m in ok.items() if m == "query"),
-        "names": plan.get("names"), "failed": sorted(x["code"] for x in result["results"] if x["status"] == "failed")})
+    _write_provenance(root, plan, ok, {x["code"] for x in result["results"] if x["status"] == "failed"})
     return result
+
+
+def _write_provenance(root: Path, plan: dict, ok: dict[str, str], failed: set[str]) -> None:
+    """Add this run's rows to the day's provenance: a rerun must not drop the rows an earlier run wrote,
+    or the weekly reconcile would skip them."""
+    path = root / "_receipts" / f"status-fast-provenance-{plan['day']}.json"
+    old = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    local = {c for c, m in ok.items() if m != "query"}
+    asked = {c for c, m in ok.items() if m == "query"}
+    row = {**old, "day": plan["day"], "plan_sha256": plan["plan_sha256"],
+           "reconciled": bool(old.get("reconciled")) and not local,
+           "derived": sorted((set(old.get("derived", [])) | local) - asked),
+           "snapshot": sorted((set(old.get("snapshot", [])) | {c for c, m in ok.items() if m == "snapshot"}) - asked),
+           "asked": sorted((set(old.get("asked", [])) | asked) - local),
+           "names": plan.get("names") or old.get("names"),
+           "failed": sorted((set(old.get("failed", [])) | failed) - set(ok))}
+    if not row["reconciled"]:
+        row.pop("reconciled_by", None)
+    write_json_atomic(path, row)
 
 
 # ---------------------------------------------------------------- weekly reconcile
@@ -379,7 +433,8 @@ def main(argv=None) -> int:
             if args.day is None:
                 parser.error("plan needs --day")
             plan = build_plan(root, args.day)
-            summary = {k: plan[k] for k in ("day", "previous_day", "bars_on_day", "derive", "query", "already_present")}
+            summary = {k: plan[k] for k in ("day", "previous_day", "bars_on_day", "derive", "snapshot", "query",
+                                            "already_present")}
             summary.update(lagging=len(plan["lagging"]), no_status_file=len(plan["no_status_file"]),
                            names=bool(plan["names"]))
         else:

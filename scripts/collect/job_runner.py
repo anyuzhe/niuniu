@@ -211,14 +211,15 @@ class Runner:
             self.log(f"日K由 1 分钟线合成：{made.get('derived', 0)} 只；未合成 {made.get('status', {})}")
         except RuntimeError as exc:
             self.log(f"1 分钟线合成日K失败（{exc}），改由 Baostock 全部补取")
-        # 日状态先走快速办法（status_fast.py）：停牌由当天日K的成交量推出，ST 沿用前一天，只对少数几只（前一天是 ST、
-        # 当天没有日K、名称和标志对不上）向 Baostock 单独查，约 5 分钟；逐只补全部要 1.5–2 小时。它不处理的（没有状态文件、
+        # 日状态先走快速办法（status_fast.py）：停牌由当天日K的成交量推出，ST 沿用前一天；约 200 只（前一天是 ST、
+        # 当天没有日K、名称和标志对不上）改读当天参考快照，快照定不了的才向 Baostock 单独查；逐只补全部要 1.5–2 小时。它不处理的（没有状态文件、
         # 历史落后的）和查询失败的，留给下面逐只补数。所以日K合成排在日状态之前。
         try:
             fast = self.last_json(self.sh(["scripts/collect/status_fast.py", "plan", "--day", day,
                                            "--plan-output", str(plans / "status-fast.json")]))
-            if fast.get("derive", 0) + fast.get("query", 0):
-                self.log(f"日状态快速办法：当天日K推出 {fast['derive']} 只，向 Baostock 单独查 {fast['query']} 只")
+            if fast.get("derive", 0) + fast.get("snapshot", 0) + fast.get("query", 0):
+                self.log(f"日状态快速办法：当天日K推出 {fast['derive']} 只，读当天快照 {fast.get('snapshot', 0)} 只，"
+                         f"向 Baostock 单独查 {fast['query']} 只")
                 self.sh(["scripts/collect/status_fast.py", "apply", "--plan", str(plans / "status-fast.json"),
                          "--approve-sha256", fast["plan_sha256"]], step_share=(share[0], third))
         except RuntimeError as exc:
