@@ -19,7 +19,9 @@ Flow: ``plan`` -> ``apply --approve-sha256`` (like status_incremental.py), ``rec
 status_incremental.py fills those. Every derived row is listed in
 ``_receipts/status-fast-provenance-<day>.json`` (derived vs asked; rows read from the snapshot are in
 ``derived`` and also listed under ``snapshot``) so ``reconcile`` can re-read exactly those rows from
-Baostock and fix any difference. A second run for the same day adds to that file, it never replaces it.
+Baostock and fix any difference. ``reconcile`` stops when the login is lost or requests keep failing; the
+symbols it did check are kept per day under ``reconciled_codes`` and the next run asks only for the rest.
+A second run for the same day adds to that file, it never replaces it.
 Derived rows are appended without a per-file backup
 (one appended row, undo = drop it, provenance names every file); rows asked from Baostock are backed up.
 """
@@ -45,7 +47,10 @@ from collect.status_incremental import merge_status
 RAW_DIR = bronze("baostock", "stock_kline_daily")
 MIN_BARS = 4000  # fewer bars than this on the day = the day's bars are not in yet
 NAME_MARKS = ("ST", "退")
-RECONCILE_KEEP = 12  # provenance files looked at by one reconcile
+RECONCILE_KEEP = 12  # provenance files looked at by one reconcile, oldest first
+# "not logged in" / "blocked": every later request of the run fails too, so asking on only hammers Baostock
+SESSION_LOST = ("10001001", "10001011")
+MAX_CONSECUTIVE_ERRORS = 5  # other request errors (timeouts) in a row that end a reconcile
 
 
 class _OneDay:
@@ -320,6 +325,8 @@ def _write_provenance(root: Path, plan: dict, ok: dict[str, str], failed: set[st
            "asked": sorted((set(old.get("asked", [])) | asked) - local),
            "names": plan.get("names") or old.get("names"),
            "failed": sorted((set(old.get("failed", [])) | failed) - set(ok))}
+    if "reconciled_codes" in old:  # rows written just now have not been checked
+        row["reconciled_codes"] = sorted(set(old["reconciled_codes"]) - set(ok))
     if not row["reconciled"]:
         row.pop("reconciled_by", None)
     write_json_atomic(path, row)
@@ -330,20 +337,40 @@ def _write_provenance(root: Path, plan: dict, ok: dict[str, str], failed: set[st
 def _open_provenance(root: Path) -> list[dict]:
     files = sorted((root / "_receipts").glob("status-fast-provenance-*.json"))
     rows = [json.loads(p.read_text(encoding="utf-8")) for p in files]
-    return [r for r in rows if not r.get("reconciled")][-RECONCILE_KEEP:]
+    return [r for r in rows if not r.get("reconciled")][:RECONCILE_KEEP]
+
+
+def _save_reconciled(root: Path, days: list[str], checked: dict[str, list[str]], sha: str) -> list[str]:
+    """Record the symbols checked so far (code -> days); a day is reconciled once all its derived rows are."""
+    closed = []
+    for day in days:
+        path = root / "_receipts" / f"status-fast-provenance-{day}.json"
+        row = json.loads(path.read_text(encoding="utf-8"))
+        if row.get("reconciled"):
+            continue
+        codes = set(row.get("reconciled_codes", [])) | {c for c, ds in checked.items() if day in ds}
+        row["reconciled_codes"] = sorted(codes)
+        if set(row["derived"]) <= codes:
+            row.update(reconciled=True, reconciled_by=sha)
+            closed.append(day)
+        write_json_atomic(path, row)
+    return closed
 
 
 def build_reconcile_plan(root: Path) -> dict:
-    """Re-read every derived row of the open days from Baostock, one request per symbol."""
+    """Re-read the derived rows of the open days that were not checked yet, one request per symbol.
+
+    Symbols with the most open days come first: when runs keep being cut short, each one continues where the
+    last stopped instead of checking the head of the list again for the newest day."""
     open_days = _open_provenance(root)
     if not open_days:
         raise ValueError("nothing to reconcile")
     per_code: dict[str, list[str]] = {}
     for row in open_days:
-        for code in row["derived"]:
+        for code in sorted(set(row["derived"]) - set(row.get("reconciled_codes", []))):
             per_code.setdefault(code, []).append(row["day"])
     actions = [{"code": code, "days": sorted(days), **observed_state(root, code)}
-               for code, days in sorted(per_code.items())]
+               for code, days in sorted(per_code.items(), key=lambda x: (-len(x[1]), x[0]))]
     plan = {"schema_version": 1, "kind": "baostock_status_reconcile", "root": str(root.resolve()),
             "days": [r["day"] for r in open_days], "actions": actions}
     plan["plan_sha256"] = canonical_digest(plan)
@@ -361,11 +388,12 @@ def reconcile_apply(plan: dict, *, timeout: float = 120, throttle: float = .5, s
         for action in actions:
             validate_observed_state(root, action)
         backup_root = coverage.DATA_ROOT / "backups" / f"status-reconcile-{plan['plan_sha256'][:16]}"
-        first = min(date.fromisoformat(d) for d in plan["days"])
         last = max(date.fromisoformat(d) for d in plan["days"])
-        session = session_factory({a["code"]: first for a in actions}, last, timeout)
+        session = session_factory({a["code"]: date.fromisoformat(min(a["days"])) for a in actions}, last, timeout)
         result = {"plan_sha256": plan["plan_sha256"], "run_status": "running", "checked": 0, "changed": [], "failed": []}
         write_json_atomic(receipt, result)
+        checked: dict[str, list[str]] = {}
+        errors, stopped, closed = 0, None, []
         try:
             for action in actions:
                 code = action["code"]
@@ -393,25 +421,33 @@ def reconcile_apply(plan: dict, *, timeout: float = 120, throttle: float = .5, s
                         result["changed"].append({"code": code, "days": diff,
                                                   "stored": {d: list(stored.loc[d]) for d in diff},
                                                   "baostock": {d: list(asked.loc[d]) for d in diff}})
+                    checked[code] = action["days"]
+                    errors = 0
                 except Exception as exc:
-                    result["failed"].append({"code": code, "error": f"{type(exc).__name__}: {exc}"})
-                    reset = getattr(session, "_start", None)
-                    if getattr(session, "connection", None) is None and callable(reset):
-                        reset()
+                    text = f"{type(exc).__name__}: {exc}"
+                    result["failed"].append({"code": code, "error": text})
+                    # a ValueError is an answer about this symbol only (a day missing at the provider), not a bad session
+                    errors = 0 if isinstance(exc, ValueError) else errors + 1
+                    if any(mark in text for mark in SESSION_LOST) or errors >= MAX_CONSECUTIVE_ERRORS:
+                        stopped = text
+                    elif getattr(session, "connection", None) is None and callable(getattr(session, "_start", None)):
+                        try:
+                            session._start()
+                        except Exception as again:
+                            stopped = f"{type(again).__name__}: {again}"
                 result["checked"] += 1
+                if stopped:
+                    break
                 if result["checked"] % 200 == 0:
                     write_json_atomic(receipt, result)
+                    closed += _save_reconciled(root, plan["days"], checked, plan["plan_sha256"])
                 time.sleep(throttle)
         finally:
             session.close()
-        result["run_status"] = "finished_with_errors" if result["failed"] else "finished"
+            closed += _save_reconciled(root, plan["days"], checked, plan["plan_sha256"])
+            result.update(ok=len(checked), remaining=len(actions) - len(checked), stopped=stopped, closed_days=closed)
+        result["run_status"] = "stopped" if stopped else "finished_with_errors" if result["failed"] else "finished"
         write_json_atomic(receipt, result)
-        if not result["failed"]:
-            for p in (root / "_receipts").glob("status-fast-provenance-*.json"):
-                row = json.loads(p.read_text(encoding="utf-8"))
-                if row["day"] in plan["days"] and not row.get("reconciled"):
-                    row.update(reconciled=True, reconciled_by=plan["plan_sha256"])
-                    write_json_atomic(p, row)
         return result
 
 
@@ -457,7 +493,10 @@ def main(argv=None) -> int:
     else:
         result = reconcile_apply(plan, timeout=args.request_timeout, throttle=args.throttle)
         print(json.dumps({"run_status": result["run_status"], "checked": result["checked"],
-                          "changed": len(result["changed"]), "failed": len(result["failed"])}, ensure_ascii=False))
+                          "changed": len(result["changed"]), "failed": len(result["failed"]), "ok": result["ok"],
+                          "remaining": result["remaining"], "stopped": result["stopped"]}, ensure_ascii=False))
+        if result["run_status"] == "stopped" and result["ok"]:
+            return 0  # cut short but further than before; the next run continues
     return 0 if result["run_status"] == "finished" else 1
 
 

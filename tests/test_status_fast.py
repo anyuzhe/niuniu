@@ -257,6 +257,60 @@ class StatusFastTests(unittest.TestCase):
         self.assertEqual(result["run_status"], "finished_with_errors")
         self.assertFalse(json.loads((self.root / "_receipts" / f"status-fast-provenance-{DAY}.json").read_text())["reconciled"])
 
+    def provenance(self, day=DAY):
+        return json.loads((self.root / "_receipts" / f"status-fast-provenance-{day}.json").read_text())
+
+    def test_reconcile_stops_when_the_login_is_lost_and_the_next_run_asks_only_for_the_rest(self):
+        self.add("sh.600006", [(PREV, "1", "0")], volume=100)
+        self.run_day(None)
+        for error in ("RuntimeError: 10001001: 用户未登录", "RuntimeError: 10001011: 黑名单用户，请与管理员联系"):
+            calls = []
+            truth = {"sh.600001": [(DAY, "1", "1")], "sh.600002": RuntimeError(error), "sh.600006": RuntimeError(error)}
+            plan = status_fast.build_reconcile_plan(self.root)
+            result = status_fast.reconcile_apply(plan, throttle=0, session_factory=lambda *a: FakeSession(truth, calls))
+            self.assertEqual(result["run_status"], "stopped")
+            self.assertEqual(calls[-1], "sh.600002")                 # nothing asked after the login is gone
+            self.assertFalse(self.provenance()["reconciled"])
+            self.assertEqual(self.provenance()["reconciled_codes"], ["sh.600001"])
+            self.root.joinpath("_receipts", f"status-reconcile-{plan['plan_sha256'][:16]}.json").unlink()
+        self.assertEqual(calls, ["sh.600002"])                       # the second run did not start over
+        self.assertEqual(tuple(self.read("sh.600001").iloc[-1][["tradestatus", "isST"]]), ("1", "1"))  # its fix is kept
+        calls = []
+        truth = {"sh.600002": [(DAY, "0", "0")], "sh.600006": [(DAY, "1", "0")]}
+        result = status_fast.reconcile_apply(status_fast.build_reconcile_plan(self.root), throttle=0,
+                                             session_factory=lambda *a: FakeSession(truth, calls))
+        self.assertEqual((result["run_status"], calls, result["closed_days"]), ("finished", ["sh.600002", "sh.600006"], [DAY]))
+        self.assertTrue(self.provenance()["reconciled"])
+
+    def test_reconcile_stops_after_errors_in_a_row_but_not_for_a_day_the_provider_lacks(self):
+        for i in range(10, 20):
+            self.add(f"sh.6000{i}", [(PREV, "1", "0")], volume=100)
+        self.run_day(None)
+        codes = [a["code"] for a in status_fast.build_reconcile_plan(self.root)["actions"]]
+        calls = []
+        result = status_fast.reconcile_apply(status_fast.build_reconcile_plan(self.root), throttle=0,
+                                             session_factory=lambda *a: FakeSession({c: [] for c in codes}, calls))
+        self.assertEqual((result["run_status"], len(calls)), ("finished_with_errors", len(codes)))
+        for receipt in (self.root / "_receipts").glob("status-reconcile-*"):
+            receipt.unlink()
+        calls = []
+        slow = {c: TimeoutError("slow") for c in codes}
+        result = status_fast.reconcile_apply(status_fast.build_reconcile_plan(self.root), throttle=0,
+                                             session_factory=lambda *a: FakeSession(slow, calls))
+        self.assertEqual((result["run_status"], len(calls), result["ok"]), ("stopped", status_fast.MAX_CONSECUTIVE_ERRORS, 0))
+
+    def test_reconcile_asks_first_for_the_symbols_left_from_earlier_days(self):
+        def write(day, derived, checked=()):
+            path = self.root / "_receipts" / f"status-fast-provenance-{day}.json"
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(json.dumps({"day": day, "reconciled": False, "derived": derived, "asked": [], "failed": [],
+                                        "reconciled_codes": list(checked)}))
+        write(PREV, ["sh.600001", "sh.600002", "sh.600003"], ["sh.600001"])
+        write(DAY, ["sh.600001", "sh.600002", "sh.600003"])
+        plan = status_fast.build_reconcile_plan(self.root)
+        self.assertEqual([(a["code"], len(a["days"])) for a in plan["actions"]],
+                         [("sh.600002", 2), ("sh.600003", 2), ("sh.600001", 1)])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -231,6 +231,21 @@ class JobRunnerTests(unittest.TestCase):
         runner.step_status_reconcile(self.step("status_reconcile", "x"), (0, 1))
         self.assertTrue(runner.deferred_errors and "日状态对账失败" in runner.deferred_errors[0])
 
+    def test_a_reconcile_cut_short_keeps_its_progress_and_does_not_fail_the_run(self):
+        runner, run_dir = self.runner([self.step("status_reconcile", "日状态对账")])
+
+        def sh(args, **_):
+            if args[1] == "reconcile-plan":
+                return json.dumps({"days": [DAY], "symbols": 5033, "plan_sha256": "rec"})
+            return json.dumps({"run_status": "stopped", "checked": 1125, "ok": 1124, "remaining": 3909, "changed": 0,
+                               "failed": 1, "stopped": "RuntimeError: 10001001: 用户未登录"})
+        runner.sh = sh
+        self.assertEqual(runner.run(), 0)
+        self.assertEqual(self.state(run_dir)["state"], "succeeded")
+        log = (run_dir / "log.txt").read_text(encoding="utf-8")
+        self.assertIn("本次核对 1124 只", log)
+        self.assertIn("还剩 3909 只", log)
+
     def test_an_incomplete_reference_snapshot_is_set_aside_and_fetched_again(self):
         runner, run_dir = self.runner([self.step("reference", "参考快照")])
         dest = Path(runner.data_root) / f"lake/bronze/provider=baostock/reference_snapshots/snapshot={DAY}"

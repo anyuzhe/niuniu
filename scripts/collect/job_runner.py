@@ -450,8 +450,9 @@ class Runner:
 
     def step_status_reconcile(self, step, share):
         """Weekly: ask Baostock again for the status rows that status_fast.py derived (one request per symbol, about
-        1.5 h) and fix any that differ.  Last step of the run, after the seal; a failure is recorded, the next run
-        offers it again because the days stay unreconciled."""
+        1.5 h) and fix any that differ.  Last step of the run, after the seal.  It stops as soon as Baostock drops the
+        login; what was checked is kept and the next run continues with the rest, so that alone is not a failure.
+        A run that checked nothing is recorded as failed."""
         plans = self.run_dir / "plans"
         plans.mkdir(exist_ok=True)
         try:
@@ -464,7 +465,11 @@ class Runner:
             done = self.last_json(self.sh(["scripts/collect/status_fast.py", "reconcile-apply", "--plan",
                                            str(plans / "status-reconcile.json"), "--approve-sha256",
                                            info["plan_sha256"]], step_share=share, keep_awake=True))
-            self.log(f"日状态对账完成：检查 {done.get('checked')} 只，修正 {done.get('changed')} 只")
+            if done.get("stopped"):
+                self.log(f"日状态对账中途停下（{done['stopped']}）：本次核对 {done.get('ok')} 只，修正 {done.get('changed')} 只，"
+                         f"还剩 {done.get('remaining')} 只，下次接着查")
+            else:
+                self.log(f"日状态对账完成：检查 {done.get('checked')} 只，修正 {done.get('changed')} 只")
             self.result_dataset("security_status_baostock_v2", files_written=done.get("changed", 0))
         except RuntimeError as exc:
             message = f"日状态对账失败：{exc}"
