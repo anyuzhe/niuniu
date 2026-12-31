@@ -63,6 +63,18 @@ class FreshnessTests(unittest.TestCase):
         self.assertEqual(autorecord.next_open_day('2026-12-31'), date(2027, 1, 4))      # 1 月 1 日周五休市，周末，周一开市
         self.assertEqual(autorecord.next_open_day('2026-09-30') > date(2026, 9, 30), True)
 
+    def test_2027_closures_follow_the_exchange_notice(self):
+        for last, nxt in (('2027-02-04', '2027-02-15'), ('2027-04-02', '2027-04-06'), ('2027-04-30', '2027-05-06'),
+                          ('2027-06-08', '2027-06-10'), ('2027-09-14', '2027-09-16'), ('2027-09-30', '2027-10-08')):
+            self.assertEqual(autorecord.next_open_day(last), date.fromisoformat(nxt), last)
+        self.assertTrue(autorecord.is_fresh('2027-02-04', datetime(2027, 2, 15, 9, 29, tzinfo=SH)))     # 春节假期里仍然新鲜
+        self.assertFalse(autorecord.is_fresh('2027-02-04', datetime(2027, 2, 15, 9, 30, tzinfo=SH)))
+        opens, d = set(), date(2026, 12, 31)
+        while (d := autorecord.next_open_day(d.isoformat())).year == 2027:
+            opens.add(d)
+        self.assertEqual(len(opens), 243)                                                               # 2027 年全年交易日数
+        self.assertTrue(all(c.weekday() < 5 for c in autorecord.KNOWN_CLOSURES))                        # 清单只列周一至周五
+
     def test_a_broken_closure_list_cannot_loop_forever(self):
         everyday = frozenset(date(2026, 10, 1) + timedelta(days=i) for i in range(60))
         with mock.patch.object(autorecord, 'KNOWN_CLOSURES', everyday):
