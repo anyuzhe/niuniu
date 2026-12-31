@@ -165,6 +165,18 @@ def check(browser, folder, width, theme):
         page.reload()
         verify('[data-p7-range]')
         assert not loc('[data-p7-ambiguous]').count()
+        def halving(**alert):
+            state['detail']['data_node']=dict(at='x', gate_alert=dict(dict(day=p['day'], codes=[], notice=False), **alert))
+            page.reload()
+            verify('[data-p7-range]')
+            box=loc('[data-halving-gap]')
+            return box.first.inner_text() if box.count() else ''
+        text=halving(codes=['000721','002579'])
+        assert '000721、002579' in text and '不会自动减半' in text
+        assert '异动公告没有取到' in halving(notice=True)
+        assert halving(codes=['000721'], day='2025-01-01') == ''
+        assert halving() == ''
+        del state['detail']['data_node']
         p['account_verified']=info['account_verified']=False
         page.reload()
         verify('[data-p7-notice]')

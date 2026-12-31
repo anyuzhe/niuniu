@@ -1768,6 +1768,15 @@
     if (!p.state) return '准备状态待回报';
     return (bjMin()<630?'等待 10:30 更新':'尚无当日批次')+(p.day?' · 上批 '+md(p.day):'');
   }
+  // 减半规则要看异动公告和是否亏损，缺数据时不会触发，买到就是原仓位。
+  function halvingGap(t) {
+    var a=((t.detail||{}).data_node||{}).gate_alert||{};
+    var codes=Array.isArray(a.codes)?a.codes.filter(Boolean):[];
+    if(!a.day || a.day<bjToday() || !(a.notice===true || codes.length)) return '';
+    return '<div class="banner warn" data-halving-gap><b>减半规则缺数据 · '+esc(a.day)+'</b> '+
+      (a.notice===true?'异动公告没有取到，当天高位亏损股不会自动减半。':'')+
+      (codes.length?esc(codes.join('、'))+' 有异动公告，但不知是否亏损，买到不会自动减半。':'')+'</div>';
+  }
   function mainVerdict(t) {
     var f=t.f5||{}, r=((t.detail||{}).f5_4||{}).repeat_top;
     if (f.day!==bjToday()) return '当日决策待回报';
@@ -1825,6 +1834,7 @@
       else if(b5.review)html+='<div class="banner warn">G5 状态待核对，请查看下方核验明细。</div>';
     }
     if (receipt && (receipt.expected!==receipt.verified || (receipt.missing||[]).length))html+='<div class="banner warn">量比分母仍有缺项，请查看验收明细。</div>';
+    html+=halvingGap(t);
     if (w.trading!==false && day===bjToday() && bjMin()>=630 && bjMin()<690 && (!sameReceipt(t,g) || g.status==='waiting') && (w.preparation||{}).state!=='published')
       html+='<div class="banner warn">尚未核实今天的转债日线。11:30 入场窗口关闭。</div>';
     html+='<div class="p2-clock">'+[['页面读取',timeText(liveTrade.receivedAt)],['程序心跳',timeText(t.last_run)],['券商快照',age===null?'未回报':age<60?age+' 秒前':Math.floor(age/60)+' 分钟前']].map(function(x){
